@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "camera_model": "ILCE-7CM2",
+  "recipe_id": "synthetic-cl-offline-fixture",
+  "name": "Synthetic Creative Look schema fixture",
+  "created_at": "2000-01-01T00:00:00Z",
+  "source_lut": {
+    "sha256": "f5c4126931e5b1acc8de26fcb3dcdcc721def72db095ae46daeb779dc6719e06",
+    "name": "identity_17.cube",
+    "input_space": "sRGB",
+    "output_space": "sRGB"
+  },
+  "settings": {
+    "mode": "CREATIVE_LOOK",
+    "slot": "Custom Look 1",
+    "memory_slot": "1",
+    "parameters": {
+      "base_look": "FL",
+      "contrast": 0,
+      "highlights": 0,
+      "shadows": 0,
+      "fade": 0,
+      "saturation": 0,
+      "sharpness": 0,
+      "sharpness_range": 1,
+      "clarity": 0,
+      "dro": "Off"
+    },
+    "white_balance": {
+      "mode": "DAYLIGHT",
+      "kelvin": 5500,
+      "amber_blue": 0,
+      "green_magenta": 0
+    },
+    "exposure_compensation_ev": 0,
+    "static_capture": {
+      "mode": "STILL",
+      "color_space": "sRGB",
+      "file_format": "JPEG",
+      "heif": false,
+      "hlg_still": false,
+      "picture_profile_off": true,
+      "different_set_for_still_mv": [
+        "PICTURE_PROFILE",
+        "CREATIVE_LOOK",
+        "WHITE_BALANCE"
+      ]
+    }
+  },
+  "lighting_tags": [
+    "synthetic"
+  ],
+  "calibration": {
+    "mode": "NONE",
+    "origin": "OFFLINE"
+  }
+}

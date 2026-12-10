@@ -1,0 +1,235 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sony-lut-studio.example/shared/schemas/recipe.v1.json",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "recipe_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "camera_model": {
+      "const": "ILCE-7CM2"
+    },
+    "source_lut": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input_space": {
+          "enum": [
+            "S-Log3/S-Gamut3.Cine",
+            "Rec.709",
+            "sRGB",
+            "ARRI LogC3/AWG3",
+            "ARRI LogC4/AWG4"
+          ]
+        },
+        "output_space": {
+          "enum": [
+            "Rec.709",
+            "sRGB"
+          ]
+        }
+      },
+      "required": [
+        "sha256",
+        "name",
+        "input_space",
+        "output_space"
+      ],
+      "additionalProperties": false
+    },
+    "settings": {
+      "$ref": "https://sony-lut-studio.example/shared/camera_profiles/ilce_7cm2.json#/$defs/settings"
+    },
+    "lighting_tags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "calibration": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "NONE"
+            },
+            "origin": {
+              "const": "OFFLINE"
+            }
+          },
+          "required": [
+            "mode",
+            "origin"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "COLORCHECKER_24",
+                "SCENE_APPROXIMATE"
+              ]
+            },
+            "origin": {
+              "enum": [
+                "SIMULATED",
+                "HARDWARE_VERIFIED"
+              ]
+            },
+            "session_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "metrics": {
+              "type": "object",
+              "properties": {
+                "delta_e00_mean": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "delta_e00_p95": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "delta_e00_skin_mean": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "delta_e00_gray_mean": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "l_star_rmse": {
+                  "type": "number",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "delta_e00_mean",
+                "delta_e00_p95",
+                "l_star_rmse"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "mode",
+            "origin",
+            "session_id",
+            "metrics"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "recipe_id",
+    "name",
+    "created_at",
+    "camera_model",
+    "source_lut",
+    "settings",
+    "lighting_tags",
+    "calibration"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "source_lut": {
+      "type": "object",
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input_space": {
+          "enum": [
+            "S-Log3/S-Gamut3.Cine",
+            "Rec.709",
+            "sRGB",
+            "ARRI LogC3/AWG3",
+            "ARRI LogC4/AWG4"
+          ]
+        },
+        "output_space": {
+          "enum": [
+            "Rec.709",
+            "sRGB"
+          ]
+        }
+      },
+      "required": [
+        "sha256",
+        "name",
+        "input_space",
+        "output_space"
+      ],
+      "additionalProperties": false
+    },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "delta_e00_mean": {
+          "type": "number",
+          "minimum": 0
+        },
+        "delta_e00_p95": {
+          "type": "number",
+          "minimum": 0
+        },
+        "delta_e00_skin_mean": {
+          "type": "number",
+          "minimum": 0
+        },
+        "delta_e00_gray_mean": {
+          "type": "number",
+          "minimum": 0
+        },
+        "l_star_rmse": {
+          "type": "number",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "delta_e00_mean",
+        "delta_e00_p95",
+        "l_star_rmse"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

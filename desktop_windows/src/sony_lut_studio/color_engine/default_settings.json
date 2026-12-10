@@ -1,0 +1,89 @@
+{
+  "PP": {
+    "mode": "PP",
+    "slot": "PP11",
+    "parameters": {
+      "black_level": 0,
+      "gamma": "Still",
+      "black_gamma": {
+        "range": "Middle",
+        "level": 0
+      },
+      "knee": {
+        "mode": "Manual",
+        "point_percent": 92.5,
+        "slope": 0
+      },
+      "color_mode": "Still",
+      "saturation": 0,
+      "color_phase": 0,
+      "color_depth": {
+        "R": 0,
+        "G": 0,
+        "B": 0,
+        "C": 0,
+        "M": 0,
+        "Y": 0
+      },
+      "detail": {
+        "level": -1
+      }
+    },
+    "white_balance": {
+      "mode": "KELVIN",
+      "kelvin": 5500,
+      "amber_blue": 0,
+      "green_magenta": 0
+    },
+    "exposure_compensation_ev": 0,
+    "static_capture": {
+      "mode": "STILL",
+      "color_space": "sRGB",
+      "file_format": "JPEG",
+      "heif": false,
+      "hlg_still": false,
+      "picture_profile_off": false,
+      "different_set_for_still_mv": [
+        "PICTURE_PROFILE",
+        "CREATIVE_LOOK",
+        "WHITE_BALANCE"
+      ]
+    }
+  },
+  "CREATIVE_LOOK": {
+    "mode": "CREATIVE_LOOK",
+    "slot": "Custom Look 1",
+    "parameters": {
+      "base_look": "ST",
+      "contrast": 0,
+      "highlights": 0,
+      "shadows": 0,
+      "fade": 0,
+      "saturation": 0,
+      "sharpness": 0,
+      "sharpness_range": 1,
+      "clarity": 0,
+      "dro": "Off"
+    },
+    "white_balance": {
+      "mode": "KELVIN",
+      "kelvin": 5500,
+      "amber_blue": 0,
+      "green_magenta": 0
+    },
+    "exposure_compensation_ev": 0,
+    "static_capture": {
+      "mode": "STILL",
+      "color_space": "sRGB",
+      "file_format": "JPEG",
+      "heif": false,
+      "hlg_still": false,
+      "picture_profile_off": true,
+      "different_set_for_still_mv": [
+        "PICTURE_PROFILE",
+        "CREATIVE_LOOK",
+        "WHITE_BALANCE"
+      ]
+    }
+  }
+}

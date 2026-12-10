@@ -1,0 +1,32 @@
+.venv/
+.work/
+__pycache__/
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+local.properties
+.gradle/
+*.arw
+*.ARW
+camera_backup_*.json
+a7cm2_capability_matrix.json
+android_ptp_capability.v1.json
+
+# Android native CMake build intermediates
+mobile_android/app/.cxx/
+
+# Third-party bundled LUTs (excluded from public repo; kept locally)
+mobile_android/app/src/main/assets/bundled-luts/*.cube
+mobile_android/app/src/main/assets/bundled-luts/index.tsv
+
+# IDE / OS / binary build artifacts
+.idea/
+*.iml
+captures/
+.DS_Store
+Thumbs.db
+*.pyc
+*.pyo
+*.apk
+*.aab

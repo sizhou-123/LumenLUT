@@ -1,0 +1,64 @@
+name: Contract and Engine Checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  python-contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: 'pip'
+          cache-dependency-path: desktop_windows/requirements-test.txt
+      - run: python -m pip install -r desktop_windows/requirements-test.txt
+      - run: python -m pip install --no-deps --no-build-isolation -e desktop_windows
+      - run: python scripts/check_env.py
+      - run: python scripts/verify_all.py
+
+  native-cpp-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build ccache cmake
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-native-${{ runner.os }}-${{ hashFiles('mobile_android/app/src/main/cpp/**', 'mobile_android/third_party/**') }}
+          restore-keys: |
+            ccache-native-${{ runner.os }}-
+      - name: Configure and build native C++ core
+        run: |
+          cmake -S mobile_android/app/src/main/cpp -B .work/ci-native-ninja -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build .work/ci-native-ninja --parallel $(nproc)
+      - name: Run CTest
+        run: ctest --test-dir .work/ci-native-ninja --output-on-failure
+
+  android-jvm-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.6'
+          cache-read-only: false
+      - name: Run JVM unit tests
+        working-directory: mobile_android
+        run: gradle :app:testDebugUnitTest --build-cache --parallel

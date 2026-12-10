@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "camera_model": "ILCE-7CM2",
+  "session_id": "synthetic-session-fixture",
+  "captured_at": "2000-01-01T00:00:00Z",
+  "firmware": "synthetic",
+  "origin": "SIMULATED",
+  "calibration_mode": "SCENE_APPROXIMATE",
+  "confidence": "LOW",
+  "source_lut": {
+    "sha256": "f5c4126931e5b1acc8de26fcb3dcdcc721def72db095ae46daeb779dc6719e06",
+    "name": "identity_17.cube",
+    "input_space": "sRGB",
+    "output_space": "sRGB"
+  },
+  "settings": {
+    "mode": "PP",
+    "slot": "PP11",
+    "memory_slot": "1",
+    "parameters": {
+      "black_level": 0,
+      "gamma": "S-Cinetone",
+      "black_gamma": {
+        "range": "Middle",
+        "level": 0
+      },
+      "knee": {
+        "mode": "Manual",
+        "point_percent": 92.5,
+        "slope": 0
+      },
+      "color_mode": "S-Cinetone",
+      "saturation": 0,
+      "color_phase": 0,
+      "color_depth": {
+        "R": 0,
+        "G": 0,
+        "B": 0,
+        "C": 0,
+        "M": 0,
+        "Y": 0
+      },
+      "detail": {
+        "level": -1
+      }
+    },
+    "white_balance": {
+      "mode": "DAYLIGHT",
+      "kelvin": 5500,
+      "amber_blue": 0,
+      "green_magenta": 0
+    },
+    "exposure_compensation_ev": 0,
+    "static_capture": {
+      "mode": "STILL",
+      "color_space": "sRGB",
+      "file_format": "RAW+JPEG",
+      "heif": false,
+      "hlg_still": false,
+      "picture_profile_off": false,
+      "different_set_for_still_mv": [
+        "PICTURE_PROFILE",
+        "CREATIVE_LOOK",
+        "WHITE_BALANCE"
+      ]
+    }
+  },
+  "actual_exposure": {
+    "iso": 100,
+    "shutter_seconds": 0.01,
+    "aperture_f_number": 4
+  },
+  "environment": {
+    "scene_label": "synthetic",
+    "light_kelvin": 5500,
+    "lighting_tags": []
+  },
+  "raw": {
+    "file_name": "synthetic.ARW",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "jpeg": {
+    "file_name": "synthetic.JPG",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "lab_reference_white": "D65",
+  "samples": [
+    {
+      "sample_id": "gray",
+      "target_lab": [
+        50,
+        0,
+        0
+      ],
+      "jpeg_lab": [
+        50,
+        0,
+        0
+      ],
+      "class": "NEUTRAL",
+      "weight": 1
+    }
+  ],
+  "metrics": {
+    "delta_e00_mean": 0,
+    "delta_e00_p95": 0,
+    "l_star_rmse": 0
+  }
+}

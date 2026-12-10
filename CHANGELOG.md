@@ -1,0 +1,78 @@
+# 更新日志（Changelog）
+
+本文件记录 Sony LUT Studio 的关键版本演进。更细粒度的开发过程与单轮验证证据见 [PROJECT_STATUS.md](PROJECT_STATUS.md) 与 [PHASE_HANDOFF.md](PHASE_HANDOFF.md)。
+
+---
+
+## [0.8.1] - 2026-12-09 · 阶段 D-1 深度审查修复与开源准备
+
+### 修复与优化
+- **GPU 离屏防崩与首次报错捕获**（`GpuPreviewController.kt`）：完善 `compileShader` / `linkProgram` 错误降级控制，为每个 FBO 校验 `GL_FRAMEBUFFER_COMPLETE`，并在首次启用柔光/红晕时捕获首帧 GL 错误。
+- **GPU 缓存粒度拆分**（`GpuRenderState.kt`、`GpuPreviewController.kt`）：拆分 `GpuGradedSmallKey` 与 `GpuGlowKey`，拖拽柔光/红晕强度滑杆时直接复用离屏金字塔，不再整树重算。
+- **缩图防闪烁降采样**（`GpuShaders.kt`、`GpuPreviewController.kt`）：`GLOW_GRADED_FRAGMENT_SHADER` 在离屏缩小倍比 > 1.5 时启用线性光空间 2×2 盒式平均。
+- **C++ 导出对齐与单测补强**（`image_pipeline.cpp`、`phase_d_tests.cpp`）：统一 `renderImage()` 与瓦片/GLSL 像素中心坐标 `(x + 0.5) / w`，强制 `srgb.icc` 实测并校验多方向 EXIF 输出宽高。
+- **氛围 UI 与历史栈细节**（`FilmEffectsPanel.kt`、`StudioEditor.kt`、`MainActivity.kt`）：离散类型/档位切换通过 `history.seal()` 独立入栈，放宽「重置氛围」启用条件。
+- **开源仓库适配**：支持 `-PexcludeBundledLuts=true` 构建无内置 `.cube` 的公开发行版，缺失内置清单时安全降级并提示用户导入本地 `.cube`。
+
+---
+
+## [0.8.0] - 2026-12-09 · 阶段 D-1 胶片氛围滤镜（柔光 / 红晕 / 颗粒）
+
+### 新增功能
+- **C++20 光学柔光引擎**（`film_effects.h/.cpp`）：基于线性光域软膝高光提取与 5 级 13-tap Jimenez 降采样 / 9-tap Tent 上采样金字塔，支持 **关闭 / 黑柔 Black Mist / 白柔 White Mist / 暖黑柔 Warm Black Mist**（`1/8 · 1/4 · 1/2 · 1` 档位与范围/阈值/暖色偏色微调）。
+- **独立胶片红晕（Halation）**：4 级红橙色散金字塔与强光灯芯保白保护，可与柔光自由叠加。
+- **物理胶片颗粒（Film Grain）**：各向同性双八度颗粒 + 钟形明度密度包络 + 可选低饱和色彩颗粒，CPU 与 GLSL 使用逐位同构 `uint32` PCG 整数哈希。
+- **OpenGL ES 3.0 离屏金字塔**：支持 `GL_RGBA16F` FBO 并在不支持时自动降级 `GL_RGBA8` + Reinhard HDR 编解码；未开启柔光/红晕时零额外 Pass。
+- **「氛围」分页 UI**：扩展为 `色彩 / 色调 / 局部 / 氛围 / 白平衡 / 导出` 6 分页，完整接入会话持久化、个人预设、撤销重做与自动重置。
+
+---
+
+## [0.7.1] - 2026-12-09 · GPU 首帧同步死锁修复
+
+### 修复
+- 新增 `GpuPreviewLifecycle` 解耦参数推送（`shouldPushUniforms`）与首帧绘制回调，彻底解决 `0.7.0` 调色后预览画面冻结的循环死锁。
+- 初始化阶段为纹理槽分配 1×1 合法占位纹理并增强 `EGL_CONTEXT_LOST` 自动 CPU 回退守卫。
+
+---
+
+## [0.7.0] - 2026-12-09 · 阶段 C（GPU 实时预览 / 烘焙导出 / 高清瓦片 / 开屏动画）与阶段 B 审查修复
+
+### 新增与优化
+- **OpenGL ES 3.0 GPU 实时预览**（`gpu/*`）：全量调色 + 8 层蒙版在 GPU 实时渲染，异常时自动回退 CPU 路径。
+- **3D LUT 合并烘焙导出提速**（`baked_lut.h/.cpp`）：`33³`/`49³`/`65³` 感知立体表 + 65536 项 RAW16 shaper + 多线程取消感知烘焙。
+- **视口 ROI 高清局部瓦片**（`ViewportTile.kt`、`image_pipeline.cpp`）：缩放 ≥ 1.75× 时裁剪渲染可见高清切片。
+- **无干扰看图界面与光学开屏**：中性暗底衬托照片、独立 `36dp` 看图工具条、全屏暗室，以及 Sony α 光圈 × 3D 棱镜开屏动画。
+- **阶段 B 深度修复**：修正 LibRaw 高光重建缩放冲突、S-Log3 滚降遗漏、导向滤波亮度与场景反复分析漂移等问题。
+
+---
+
+## [0.6.0] - 2026-12-07 · 阶段 A 修复与阶段 B（宽容度 + 智能场景分区蒙版）
+
+### 新增与优化
+- **双模式架构（`v1 经典` / `v2 进阶`）**：`v1` 严格零回归；`v2` 启用 Bradford 线性空间白平衡（含 JPEG 白平衡）、ACES 色域压缩、AgX 高光滚降、Sigmoid S 曲线、OKLab 自然饱和度/色彩密度与三组记忆色 HSL。
+- **智能场景自动分区与渐变蒙版**：3 通道彩色导向滤波 + 320px 场景分析（地平线测地线天空、EM 主体、粗糙度抑制肤色、微观纹理植被、分位数高光/暗部）+ 线性/径向渐变（最多 8 层），支持边缘柔和（Feather）与显区高亮。
+- **构建与 CI 优化**：引入 `ccache/sccache`、PCH 与 3-Job 并行 GitHub Actions CI。
+
+---
+
+## [0.3.11] - 2026-12-04 · 图像管线优化
+
+- 移除预览临时 JPEG 磁盘读写，改为内存直传 Bitmap，采用 800→1600 两级预览与最多 4 线程分块导出。
+
+---
+
+## [0.3.5 - 0.3.10] - 2026-12-03 · 交互打磨与创作工具
+
+- **0.3.10**：支持内置 LUT 安装账本与「恢复内置」逻辑。
+- **0.3.9**：60 步撤销/重做、个人预设保存/套用、滑动对比、LUT 收藏/改名/分类/搜索。
+- **0.3.8**：切换照片/LUT 自动重置参数与缩放，防止参数误串。
+- **0.3.7**：Native `-O2`、ARM64 libjpeg-turbo SIMD 与 `pipeline_cache` 底图/LUT 缓存。
+- **0.3.6**：1～8 倍双指缩放、双击放大与全屏沉浸暗室预览。
+- **0.3.5**：照片预览与参数调节上下/左右分区，固定预览画布。
+
+---
+
+## [0.1.0 - 0.3.4] & [Phase 0 - Phase 3] - 2026-11 ~ 2026-12
+
+- **Android 0.3.0 - 0.3.4（M1～M3）**：打通 LibRaw + libjpeg-turbo + sRGB ICC + MediaStore 导出、SAF 私有库、长按对比、JPEG 质量选择及基础色调微调。
+- **Phase 0 - Phase 3（桌面端与共享契约）**：完成 4 份 JSON Schema、A7C II 参数档、Python LUT 离线分析引擎、Sony CrSDK C++20 通信桥及闭环校准优化器。

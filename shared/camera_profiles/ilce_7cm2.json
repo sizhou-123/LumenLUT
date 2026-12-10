@@ -1,0 +1,776 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sony-lut-studio.example/shared/camera_profiles/ilce_7cm2.json",
+  "title": "Sony A7C II still JPEG settings",
+  "$ref": "#/$defs/settings",
+  "x-camera": {
+    "model": "ILCE-7CM2",
+    "hardware_status": "UNVERIFIED_ON_HARDWARE",
+    "excluded_gammas": [
+      "S-Log2"
+    ],
+    "movie_only_slots": [
+      "PPLUT1",
+      "PPLUT2",
+      "PPLUT3",
+      "PPLUT4"
+    ],
+    "slot_availability": "Confirm all candidate slots on firmware; help guide skips PP7–PP9 in preset examples.",
+    "known_base_looks": [
+      "ST",
+      "PT",
+      "NT",
+      "VV",
+      "VV2",
+      "FL",
+      "IN",
+      "SH",
+      "BW",
+      "SE"
+    ],
+    "base_look_extensions": "REQUIRE_HARDWARE_CAPABILITY",
+    "default_sdr_gamma_candidates": [
+      "Movie",
+      "Still",
+      "S-Cinetone",
+      "Cine1",
+      "Cine2",
+      "Cine3",
+      "Cine4",
+      "ITU709"
+    ],
+    "explicit_log_hdr_opt_in": [
+      "S-Log3",
+      "HLG",
+      "HLG1",
+      "HLG2",
+      "HLG3"
+    ],
+    "manual_knee_disabled_slope": 5,
+    "knee_point_step_percent": {
+      "nominal": 2.5,
+      "verify_on_hardware": true
+    },
+    "detail_default_level": {
+      "minimum": -2,
+      "maximum": 0,
+      "optimize": false
+    },
+    "creative_fixed_defaults": {
+      "clarity": 0,
+      "optimize_sharpness": false
+    },
+    "white_balance_fine_step": {
+      "candidate_steps": [
+        0.5,
+        1
+      ],
+      "verify_on_hardware": true
+    },
+    "dro_mode": "CREATIVE_LOOK",
+    "calibration_file_format": "RAW+JPEG",
+    "recommended_still_movie_separation": [
+      "PICTURE_PROFILE",
+      "CREATIVE_LOOK",
+      "WHITE_BALANCE"
+    ],
+    "iso_gamma": {
+      "varies_with_gamma": true,
+      "allowed_iso_source": "HARDWARE_PROBE",
+      "search_strategies": [
+        "INTERSECT_PROBED_ISO_VALUES",
+        "REVALIDATE_AFTER_GAMMA_SWITCH"
+      ],
+      "require_actual_iso_readback": true,
+      "require_exposure_recheck_after_switch": true,
+      "empty_or_unknown_intersection": "REVALIDATE_OR_SKIP",
+      "custom_white_balance_measurement": {
+        "measure_outside_gamma": "S-Log3"
+      }
+    },
+    "sources": [
+      "https://helpguide.sony.net/ilc/2360/v1/en/contents/0412D_picture_profile.html",
+      "https://helpguide.sony.net/ilc/2360/v1/en/contents/0411B_creative_look.html"
+    ]
+  },
+  "$defs": {
+    "settings": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "PP",
+            "CREATIVE_LOOK"
+          ]
+        },
+        "slot": {
+          "enum": [
+            "PP1",
+            "PP2",
+            "PP3",
+            "PP4",
+            "PP5",
+            "PP6",
+            "PP7",
+            "PP8",
+            "PP9",
+            "PP10",
+            "PP11",
+            "Custom Look 1",
+            "Custom Look 2",
+            "Custom Look 3",
+            "Custom Look 4",
+            "Custom Look 5",
+            "Custom Look 6"
+          ]
+        },
+        "memory_slot": {
+          "enum": [
+            "1",
+            "2",
+            "3",
+            "M1",
+            "M2",
+            "M3",
+            "M4"
+          ]
+        },
+        "parameters": {},
+        "white_balance": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "enum": [
+                "KELVIN",
+                "DAYLIGHT"
+              ]
+            },
+            "kelvin": {
+              "type": "integer",
+              "minimum": 2500,
+              "maximum": 9900
+            },
+            "amber_blue": {
+              "type": "number",
+              "minimum": -7,
+              "maximum": 7,
+              "multipleOf": 0.5
+            },
+            "green_magenta": {
+              "type": "number",
+              "minimum": -7,
+              "maximum": 7,
+              "multipleOf": 0.5
+            }
+          },
+          "required": [
+            "mode",
+            "kelvin",
+            "amber_blue",
+            "green_magenta"
+          ],
+          "additionalProperties": false
+        },
+        "exposure_compensation_ev": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1
+        },
+        "static_capture": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "STILL"
+            },
+            "color_space": {
+              "const": "sRGB"
+            },
+            "file_format": {
+              "enum": [
+                "JPEG",
+                "RAW+JPEG"
+              ]
+            },
+            "heif": {
+              "const": false
+            },
+            "hlg_still": {
+              "const": false
+            },
+            "different_set_for_still_mv": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "PICTURE_PROFILE",
+                  "CREATIVE_LOOK",
+                  "WHITE_BALANCE"
+                ]
+              },
+              "minItems": 0,
+              "maxItems": 3,
+              "uniqueItems": true
+            },
+            "picture_profile_off": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "mode",
+            "color_space",
+            "file_format",
+            "heif",
+            "hlg_still",
+            "different_set_for_still_mv",
+            "picture_profile_off"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "mode",
+        "slot",
+        "parameters",
+        "white_balance",
+        "exposure_compensation_ev",
+        "static_capture"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "const": "PP"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "slot": {
+                "enum": [
+                  "PP1",
+                  "PP2",
+                  "PP3",
+                  "PP4",
+                  "PP5",
+                  "PP6",
+                  "PP7",
+                  "PP8",
+                  "PP9",
+                  "PP10",
+                  "PP11"
+                ]
+              },
+              "parameters": {
+                "$ref": "https://sony-lut-studio.example/shared/camera_profiles/ilce_7cm2.json#/$defs/pp_parameters"
+              },
+              "static_capture": {
+                "properties": {
+                  "picture_profile_off": {
+                    "const": false
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "slot": {
+                "enum": [
+                  "Custom Look 1",
+                  "Custom Look 2",
+                  "Custom Look 3",
+                  "Custom Look 4",
+                  "Custom Look 5",
+                  "Custom Look 6"
+                ]
+              },
+              "parameters": {
+                "$ref": "https://sony-lut-studio.example/shared/camera_profiles/ilce_7cm2.json#/$defs/creative_parameters"
+              },
+              "static_capture": {
+                "properties": {
+                  "picture_profile_off": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "white_balance": {
+              "if": {
+                "required": [
+                  "mode"
+                ],
+                "properties": {
+                  "mode": {
+                    "const": "DAYLIGHT"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "kelvin": {
+                    "const": 5500
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "pp_parameters": {
+      "type": "object",
+      "properties": {
+        "black_level": {
+          "type": "integer",
+          "minimum": -15,
+          "maximum": 15
+        },
+        "gamma": {
+          "enum": [
+            "Movie",
+            "Still",
+            "S-Cinetone",
+            "Cine1",
+            "Cine2",
+            "Cine3",
+            "Cine4",
+            "ITU709",
+            "S-Log3",
+            "HLG",
+            "HLG1",
+            "HLG2",
+            "HLG3"
+          ]
+        },
+        "black_gamma": {
+          "type": "object",
+          "properties": {
+            "range": {
+              "enum": [
+                "Wide",
+                "Middle",
+                "Narrow"
+              ]
+            },
+            "level": {
+              "type": "integer",
+              "minimum": -7,
+              "maximum": 7
+            }
+          },
+          "required": [
+            "range",
+            "level"
+          ],
+          "additionalProperties": false
+        },
+        "knee": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "const": "Auto"
+                },
+                "auto_max_point_percent": {
+                  "type": "integer",
+                  "minimum": 90,
+                  "maximum": 100
+                },
+                "auto_sensitivity": {
+                  "enum": [
+                    "High",
+                    "Mid",
+                    "Low"
+                  ]
+                }
+              },
+              "required": [
+                "mode",
+                "auto_max_point_percent",
+                "auto_sensitivity"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "const": "Manual"
+                },
+                "point_percent": {
+                  "type": "number",
+                  "minimum": 75,
+                  "maximum": 105,
+                  "multipleOf": 2.5
+                },
+                "slope": {
+                  "type": "integer",
+                  "minimum": -5,
+                  "maximum": 5,
+                  "description": "+5 disables Knee."
+                }
+              },
+              "required": [
+                "mode",
+                "point_percent",
+                "slope"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "color_mode": {
+          "enum": [
+            "Movie",
+            "Still",
+            "S-Cinetone",
+            "Cinema",
+            "Pro",
+            "ITU709 Matrix",
+            "Black & White",
+            "S-Gamut3.Cine",
+            "S-Gamut3",
+            "BT.2020",
+            "709"
+          ]
+        },
+        "saturation": {
+          "type": "integer",
+          "minimum": -32,
+          "maximum": 32
+        },
+        "color_phase": {
+          "type": "integer",
+          "minimum": -7,
+          "maximum": 7
+        },
+        "color_depth": {
+          "type": "object",
+          "properties": {
+            "R": {
+              "type": "integer",
+              "minimum": -7,
+              "maximum": 7
+            },
+            "G": {
+              "type": "integer",
+              "minimum": -7,
+              "maximum": 7
+            },
+            "B": {
+              "type": "integer",
+              "minimum": -7,
+              "maximum": 7
+            },
+            "C": {
+              "type": "integer",
+              "minimum": -7,
+              "maximum": 7
+            },
+            "M": {
+              "type": "integer",
+              "minimum": -7,
+              "maximum": 7
+            },
+            "Y": {
+              "type": "integer",
+              "minimum": -7,
+              "maximum": 7
+            }
+          },
+          "required": [
+            "R",
+            "G",
+            "B",
+            "C",
+            "M",
+            "Y"
+          ],
+          "additionalProperties": false
+        },
+        "detail": {
+          "type": "object",
+          "properties": {
+            "level": {
+              "type": "integer",
+              "minimum": -7,
+              "maximum": 7
+            },
+            "adjust": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "const": "Auto"
+                    }
+                  },
+                  "required": [
+                    "mode"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "const": "Manual"
+                    },
+                    "vh_balance": {
+                      "type": "integer",
+                      "minimum": -2,
+                      "maximum": 2
+                    },
+                    "bw_balance": {
+                      "enum": [
+                        "Type1",
+                        "Type2",
+                        "Type3",
+                        "Type4",
+                        "Type5"
+                      ]
+                    },
+                    "limit": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 7
+                    },
+                    "crispening": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 7
+                    },
+                    "highlight_detail": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 4
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "vh_balance",
+                    "bw_balance",
+                    "limit",
+                    "crispening",
+                    "highlight_detail"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "level"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "black_level",
+        "gamma",
+        "black_gamma",
+        "knee",
+        "color_mode",
+        "saturation",
+        "color_phase",
+        "color_depth",
+        "detail"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "gamma"
+            ],
+            "properties": {
+              "gamma": {
+                "enum": [
+                  "HLG",
+                  "HLG1",
+                  "HLG2",
+                  "HLG3"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "black_gamma": {
+                "properties": {
+                  "level": {
+                    "const": 0
+                  }
+                }
+              },
+              "color_mode": {
+                "enum": [
+                  "BT.2020",
+                  "709"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "color_mode": {
+                "enum": [
+                  "Movie",
+                  "Still",
+                  "S-Cinetone",
+                  "Cinema",
+                  "Pro",
+                  "ITU709 Matrix",
+                  "Black & White",
+                  "S-Gamut3.Cine",
+                  "S-Gamut3"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "gamma"
+            ],
+            "properties": {
+              "gamma": {
+                "enum": [
+                  "Still",
+                  "Cine1",
+                  "Cine2",
+                  "Cine3",
+                  "Cine4",
+                  "S-Log3",
+                  "HLG",
+                  "HLG1",
+                  "HLG2",
+                  "HLG3"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "knee": {
+                "properties": {
+                  "mode": {
+                    "const": "Manual"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "creative_parameters": {
+      "type": "object",
+      "properties": {
+        "base_look": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9]{1,15}$",
+          "description": "Use a known base look or confirm a firmware addition in the capability matrix."
+        },
+        "contrast": {
+          "type": "integer",
+          "minimum": -9,
+          "maximum": 9
+        },
+        "highlights": {
+          "type": "integer",
+          "minimum": -9,
+          "maximum": 9
+        },
+        "shadows": {
+          "type": "integer",
+          "minimum": -9,
+          "maximum": 9
+        },
+        "fade": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "saturation": {
+          "type": "integer",
+          "minimum": -9,
+          "maximum": 9
+        },
+        "sharpness": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "sharpness_range": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "clarity": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9
+        },
+        "dro": {
+          "enum": [
+            "Off",
+            "Auto",
+            "Lv1",
+            "Lv2",
+            "Lv3",
+            "Lv4",
+            "Lv5"
+          ]
+        }
+      },
+      "required": [
+        "base_look",
+        "contrast",
+        "highlights",
+        "shadows",
+        "fade",
+        "sharpness",
+        "sharpness_range",
+        "clarity"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "required": [
+          "base_look"
+        ],
+        "properties": {
+          "base_look": {
+            "enum": [
+              "BW",
+              "SE"
+            ]
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "saturation"
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "saturation"
+        ]
+      }
+    }
+  }
+}

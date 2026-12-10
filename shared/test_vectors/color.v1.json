@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "delta_e00_source": "https://hajim.rochester.edu/ece/sites/gsharma/ciede2000/dataNprograms/ciede2000testdata.txt",
+  "delta_e00_tolerance": 0.0001,
+  "delta_e00": [
+    {"reference_lab": [50, 2.6772, -79.7751], "sample_lab": [50, 0, -82.7485], "expected": 2.0425},
+    {"reference_lab": [50, 3.1571, -77.2803], "sample_lab": [50, 0, -82.7485], "expected": 2.8615},
+    {"reference_lab": [50, 0, 0], "sample_lab": [50, -1, 2], "expected": 2.3669},
+    {"reference_lab": [50, 2.49, -0.001], "sample_lab": [50, -2.49, 0.0011], "expected": 7.2195},
+    {"reference_lab": [50, 0, 0], "sample_lab": [50, 0, 0], "expected": 0}
+  ],
+  "lab_reference_white_xyz": [0.95047, 1, 1.08883],
+  "xyz_to_lab": [
+    {"xyz": [0, 0, 0], "expected_lab": [0, 0, 0]},
+    {"xyz": [0.95047, 1, 1.08883], "expected_lab": [100, 0, 0]},
+    {"xyz": [0.11880875, 0.125, 0.13610375], "expected_lab": [42, 0, 0]}
+  ],
+  "identity_lut": {
+    "file": "identity_17.cube",
+    "node_order_fast_to_slow": "RGB",
+    "cases": [
+      {"rgb": [0, 0, 0], "expected_rgb": [0, 0, 0]},
+      {"rgb": [0.375, 0.25, 1], "expected_rgb": [0.375, 0.25, 1]},
+      {"rgb": [0.11, 0.63, 0.27], "expected_rgb": [0.11, 0.63, 0.27]},
+      {"rgb": [1, 1, 1], "expected_rgb": [1, 1, 1]}
+    ]
+  }
+}

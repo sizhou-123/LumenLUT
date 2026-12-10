@@ -1,0 +1,147 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sony-lut-studio.example/shared/schemas/surrogate_model.v1.json",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "model_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "trained_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "camera_model": {
+      "const": "ILCE-7CM2"
+    },
+    "mode": {
+      "enum": [
+        "PP",
+        "CREATIVE_LOOK"
+      ]
+    },
+    "training_origin": {
+      "enum": [
+        "SIMULATED",
+        "HARDWARE_VERIFIED"
+      ]
+    },
+    "training_sample_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "algorithm": {
+      "const": "GAUSSIAN_RBF_RIDGE"
+    },
+    "features": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mean": {
+            "type": "number"
+          },
+          "scale": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "minimum": {
+            "type": "number"
+          },
+          "maximum": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "name",
+          "mean",
+          "scale",
+          "minimum",
+          "maximum"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bias": {
+            "type": "number"
+          },
+          "residual_variance": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "name",
+          "bias",
+          "residual_variance"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "kernel_gamma": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "centers": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 1
+      },
+      "minItems": 1
+    },
+    "weights": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {
+          "type": "number"
+        },
+        "minItems": 1
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "model_id",
+    "model_version",
+    "trained_at",
+    "camera_model",
+    "mode",
+    "training_origin",
+    "training_sample_count",
+    "algorithm",
+    "features",
+    "outputs",
+    "kernel_gamma",
+    "centers",
+    "weights"
+  ],
+  "additionalProperties": false
+}

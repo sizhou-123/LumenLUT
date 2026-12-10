@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "camera_model": "ILCE-7CM2",
+  "firmware": "synthetic",
+  "probed_at": "2000-01-01T00:00:00Z",
+  "origin": "SIMULATED",
+  "transport": "WINDOWS_CRSDK",
+  "properties": {
+    "picture_profile.gamma": {
+      "read": "SUPPORTED",
+      "write": "REPORTED_WRITABLE",
+      "readback": "NOT_TESTED",
+      "allowed_values": [
+        "S-Cinetone"
+      ]
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "mode": "PP",
+  "calibration_mode": "SCENE_APPROXIMATE",
+  "domains": {"pp.Saturation": [-24,-20,-16,-12,-8,-4,0,4,8,12,16,20,24]},
+  "environment": {"scene_label":"mock-gradient", "light_kelvin":5500, "lighting_tags":["stable"]},
+  "validation_environment": {"scene_label":"mock-alternate", "light_kelvin":5500, "lighting_tags":["stable"]},
+  "budget": 24,
+  "stop_de00": 1.2
+}

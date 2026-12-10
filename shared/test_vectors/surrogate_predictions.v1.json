@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "model_file": "surrogate_model.sample.json",
+  "absolute_tolerance": 0.0000000001,
+  "cases": [
+    {"features": [0, 0], "expected_outputs": [42, 0.3678794411714423], "out_of_domain": false},
+    {"features": [2, 0], "expected_outputs": [40.73575888234288, 1], "out_of_domain": false},
+    {"features": [4, 0], "expected_outputs": [40.03663127777747, 0.3678794411714423], "out_of_domain": true}
+  ]
+}

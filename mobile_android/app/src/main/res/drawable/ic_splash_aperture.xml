@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:name="ring"
+        android:pivotX="54"
+        android:pivotY="54">
+        <!-- Outer graphite ceramic barrel -->
+        <path
+            android:fillColor="#181A20"
+            android:pathData="M54,24 A30,30 0 1,1 53.99,24 Z"
+            android:strokeColor="#2E323C"
+            android:strokeWidth="1.2" />
+        <!-- Sony α caramel-copper mount signature ring -->
+        <path
+            android:fillColor="#13151A"
+            android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z"
+            android:strokeColor="#D9632B"
+            android:strokeWidth="2.3" />
+    </group>
+
+    <group
+        android:name="blades"
+        android:pivotX="54"
+        android:pivotY="54">
+        <!-- 6 precision graphite optical aperture blades inside safe zone -->
+        <path
+            android:pathData="M54,42.5 L67.5,31 M63.2,48 L77.5,50.5 M63.2,59 L69.5,73 M54,65.5 L40.5,77 M44.8,60 L30.5,57.5 M44.8,49 L38.5,35"
+            android:strokeAlpha="0.88"
+            android:strokeColor="#B8BCC6"
+            android:strokeLineCap="round"
+            android:strokeWidth="1.9" />
+    </group>
+
+    <group
+        android:name="prism"
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.92"
+        android:scaleY="0.92">
+        <!-- Center 3D isometric LUT Prism Cube -->
+        <path
+            android:fillColor="#E9A36B"
+            android:pathData="M54,44 L63,49 L54,54 L45,49 Z" />
+        <path
+            android:fillColor="#5991BD"
+            android:pathData="M45,49 L54,54 L54,64 L45,59 Z" />
+        <path
+            android:fillColor="#D9632B"
+            android:pathData="M54,54 L63,49 L63,59 L54,64 Z" />
+        <!-- Optical catchlight -->
+        <path
+            android:fillAlpha="0.92"
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M41.5,36.5 a2.1,2.1 0 1,0 4.2,0 a2.1,2.1 0 1,0 -4.2,0" />
+    </group>
+</vector>

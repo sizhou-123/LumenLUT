@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools==80.9.0", "wheel==0.45.1"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sony-lut-studio"
+version = "0.4.0"
+description = "Sony LUT Studio offline LUT analysis and contract validator"
+requires-python = ">=3.11"
+dependencies = ["jsonschema==4.25.1", "rfc3339-validator==0.1.4", "numpy==2.2.6", "scipy==1.15.3", "colour-science==0.4.6", "rawpy==0.25.1", "pillow==11.3.0", "optuna==4.5.0"]
+
+[project.optional-dependencies]
+bridge = ["pybind11==2.13.6", "cmake==3.31.6", "ninja==1.11.1.4"]
+test = ["pytest==8.4.2"]
+
+[project.scripts]
+sony-lut-calibrate = "sony_lut_studio.optimizer.cli:main"
+sony-lut-analyze = "sony_lut_studio.color_engine.cli:main"
+sony-lut-validate = "sony_lut_studio.contracts:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+"sony_lut_studio.camera" = ["catalog.json"]
+"sony_lut_studio.color_engine" = ["default_settings.json"]
+
+

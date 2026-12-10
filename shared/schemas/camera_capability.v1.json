@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sony-lut-studio.example/shared/schemas/camera_capability.v1.json",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "camera_model": {
+      "const": "ILCE-7CM2"
+    },
+    "firmware": {
+      "type": "string",
+      "minLength": 1
+    },
+    "probed_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "origin": {
+      "enum": [
+        "SIMULATED",
+        "HARDWARE_VERIFIED"
+      ]
+    },
+    "transport": {
+      "enum": [
+        "WINDOWS_CRSDK",
+        "ANDROID_USB_PTP_SDIO"
+      ]
+    },
+    "properties": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "property_code": {
+            "type": "string",
+            "pattern": "^0x[0-9A-Fa-f]+$"
+          },
+          "read": {
+            "enum": [
+              "UNVERIFIED",
+              "SUPPORTED",
+              "UNSUPPORTED"
+            ]
+          },
+          "write": {
+            "enum": [
+              "UNVERIFIED",
+              "REPORTED_WRITABLE",
+              "READ_ONLY",
+              "UNSUPPORTED",
+              "VERIFIED_WRITABLE"
+            ]
+          },
+          "readback": {
+            "enum": [
+              "NOT_TESTED",
+              "MATCHED",
+              "MISMATCHED"
+            ]
+          },
+          "allowed_values": {
+            "type": "array",
+            "items": {
+              "type": [
+                "integer",
+                "number",
+                "string",
+                "boolean"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "read",
+          "write",
+          "readback"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "write"
+              ],
+              "properties": {
+                "write": {
+                  "const": "VERIFIED_WRITABLE"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "read": {
+                  "const": "SUPPORTED"
+                },
+                "readback": {
+                  "const": "MATCHED"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "readback"
+              ],
+              "properties": {
+                "readback": {
+                  "const": "MATCHED"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "write": {
+                  "const": "VERIFIED_WRITABLE"
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    "iso_by_gamma": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "Movie",
+          "Still",
+          "S-Cinetone",
+          "Cine1",
+          "Cine2",
+          "Cine3",
+          "Cine4",
+          "ITU709",
+          "S-Log3",
+          "HLG",
+          "HLG1",
+          "HLG2",
+          "HLG3"
+        ]
+      },
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    }
+  },
+  "required": [
+    "schema_version",
+    "camera_model",
+    "firmware",
+    "probed_at",
+    "origin",
+    "transport",
+    "properties"
+  ],
+  "additionalProperties": false,
+  "description": "Live adapters must additionally establish actual connected hardware and its firmware."
+}

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "model_id": "synthetic-rbf-fixture",
+  "model_version": "0.0.1",
+  "trained_at": "2000-01-01T00:00:00Z",
+  "camera_model": "ILCE-7CM2",
+  "mode": "PP",
+  "training_origin": "SIMULATED",
+  "training_sample_count": 2,
+  "algorithm": "GAUSSIAN_RBF_RIDGE",
+  "features": [
+    {"name": "black_level", "mean": 0, "scale": 2, "minimum": -2, "maximum": 2},
+    {"name": "saturation", "mean": 0, "scale": 1, "minimum": -1, "maximum": 1}
+  ],
+  "outputs": [
+    {"name": "gray.L", "bias": 40, "residual_variance": 0.25},
+    {"name": "gray.a", "bias": 0, "residual_variance": 0.01}
+  ],
+  "kernel_gamma": 1,
+  "centers": [[0, 0], [1, 0]],
+  "weights": [[2, 0], [0, 1]]
+}
