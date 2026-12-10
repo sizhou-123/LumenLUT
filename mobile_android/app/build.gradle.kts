@@ -7,9 +7,11 @@ android {
     namespace = "studio.sonylut.android"
     compileSdk = 34
     ndkVersion = "28.2.13676358"
-    val localNdk = java.io.File("E:/song lutstudio/m1-work/android-ndk-r28c")
-    if (localNdk.isDirectory) {
-        ndkPath = localNdk.absolutePath
+    if (System.getProperty("os.name").contains("Windows", ignoreCase = true)) {
+        val localNdk = File("E:/song lutstudio/m1-work/android-ndk-r28c")
+        if (localNdk.isDirectory) {
+            ndkPath = localNdk.absolutePath
+        }
     }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     defaultConfig {
