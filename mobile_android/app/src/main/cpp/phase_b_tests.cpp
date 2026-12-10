@@ -5,6 +5,7 @@
 #include "guided_filter.h"
 #include "image_pipeline.h"
 #include "raw_decoder.h"
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <iostream>

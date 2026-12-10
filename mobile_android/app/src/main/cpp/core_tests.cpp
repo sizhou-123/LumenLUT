@@ -4,6 +4,7 @@
 #include "color_core.h"
 #include "image_pipeline.h"
 #include "raw_decoder.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
