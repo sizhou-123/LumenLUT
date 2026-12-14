@@ -884,14 +884,17 @@ static void renderImage(const std::string& source,const std::string& lut,const s
         std::abs(p.vibrance)>1e-9 || std::abs(p.colorDensity)>1e-9 || !p.hsl.isNeutral());
     BakedColorLut globalBaked, preGuidedBaked, postGuidedBaked;
     if(useBaked) {
-        auto toXyzFromInput=[&](const Pixel& in) -> Pixel {
-            Pixel xyz=jpeg ? decode(in,Space::Srgb) : Pixel{in[0]*linearScale,in[1]*linearScale,in[2]*linearScale};
+        // The LUT retains its transform for edge refinement. Capture all
+        // block-local values by value, including the pre-tone transform.
+        auto preTone=[&,jpeg,applyBradfordWb,wbMatrix](Pixel in) -> Pixel {
+            Pixel xyz=jpeg ? decode(in,Space::Srgb) : in;
             if(applyBradfordWb) xyz=applyMatrix(wbMatrix,xyz);
-            return xyz;
+            return renderV2(xyz,*cube,p.input,p.output,p.strength,p.ev,p.gamutCompression,p.highlightRolloff);
         };
+        const double rawScale=jpeg ? 0. : linearScale;
         if(!needGuided) {
-            globalBaked=BakedColorLut::bake(bakedSize,!jpeg,[&](const Pixel& in) {
-                Pixel px=renderV2(toXyzFromInput(in),*cube,p.input,p.output,p.strength,p.ev,p.gamutCompression,p.highlightRolloff);
+            globalBaked=BakedColorLut::bake(bakedSize,rawScale,[&,preTone,needPostTone](const Pixel& in) {
+                Pixel px=preTone(in);
                 if(needPostTone) {
                     px=adjustTone(px,p.contrast,p.saturation,p.vibrance,p.colorDensity,PipelineVersion::V2);
                     if(!p.hsl.isNeutral()) px=applyMemoryHsl(px,p.hsl);
@@ -899,12 +902,10 @@ static void renderImage(const std::string& source,const std::string& lut,const s
                 return px;
             },workerCount,cancelled);
         } else {
-            preGuidedBaked=BakedColorLut::bake(bakedSize,!jpeg,[&](const Pixel& in) {
-                return renderV2(toXyzFromInput(in),*cube,p.input,p.output,p.strength,p.ev,p.gamutCompression,p.highlightRolloff);
-            },workerCount,cancelled);
+            preGuidedBaked=BakedColorLut::bake(bakedSize,rawScale,preTone,workerCount,cancelled);
             if(needPostTone) {
                 const int postSize=totalPixels>=8000000 ? 49 : 33;
-                postGuidedBaked=BakedColorLut::bake(postSize,false,[&](const Pixel& srgbIn) {
+                postGuidedBaked=BakedColorLut::bake(postSize,0.,[&](const Pixel& srgbIn) {
                     Pixel px=adjustTone(srgbIn,p.contrast,p.saturation,p.vibrance,p.colorDensity,PipelineVersion::V2);
                     if(!p.hsl.isNeutral()) px=applyMemoryHsl(px,p.hsl);
                     return px;
@@ -954,7 +955,26 @@ static void renderImage(const std::string& source,const std::string& lut,const s
     const double fullAspect=static_cast<double>(outWidth)/std::max(1,outHeight);
     std::vector<unsigned char> tile(static_cast<size_t>(outWidth)*std::min(tileRows,outHeight)*3);
     const bool directFullRes=!prepared && outWidth>=displayWidth && outHeight>=displayHeight;
-    auto colorRows=[&](int first,int last,int tileStart) {
+    // JPEG neighbours often share exactly the same 24-bit input. Keep only
+    // the point transform, before all spatial adjustments, in a worker-private
+    // direct-mapped cache. No reuse across renders or parameter changes.
+    struct RgbEntry { unsigned key=0; Pixel color{}; };
+    constexpr int rgbCacheBits=12;
+    std::vector<std::vector<RgbEntry>> rgbCaches;
+    if (jpeg && useBaked) {
+        rgbCaches.resize(workerCount);
+        for (auto& cache:rgbCaches) cache.resize(1u<<rgbCacheBits);
+    }
+    auto colorRows=[&](int first,int last,int tileStart,int worker) {
+        auto lookupRgb=[&](const BakedColorLut& table,const unsigned char* rgb) {
+            const unsigned key=1u+((unsigned(rgb[0])<<16) | (unsigned(rgb[1])<<8) | rgb[2]);
+            auto& entry=rgbCaches[worker][(key*2654435761u)>>(32-rgbCacheBits)];
+            if(entry.key!=key) {
+                entry.color=table.applyRgb8(rgb[0],rgb[1],rgb[2]);
+                entry.key=key;
+            }
+            return entry.color;
+        };
         for(int y=first;y<last;++y) {
             checkCancel(cancelled);
             auto* row=tile.data()+static_cast<size_t>(y-tileStart)*outWidth*3;
@@ -988,9 +1008,9 @@ static void renderImage(const std::string& source,const std::string& lut,const s
                     double cachedBaseLuma=0.0;
                     bool hasCachedBaseLuma=false;
                     if(useBaked && !needGuided) {
-                        pixel=jpeg ? globalBaked.applyRgb8(rgb8[0],rgb8[1],rgb8[2]) : globalBaked.applyRaw16(raw16[0],raw16[1],raw16[2]);
+                        pixel=jpeg ? lookupRgb(globalBaked,rgb8) : globalBaked.applyRaw16(raw16[0],raw16[1],raw16[2]);
                     } else if(useBaked && needGuided) {
-                        pixel=jpeg ? preGuidedBaked.applyRgb8(rgb8[0],rgb8[1],rgb8[2]) : preGuidedBaked.applyRaw16(raw16[0],raw16[1],raw16[2]);
+                        pixel=jpeg ? lookupRgb(preGuidedBaked,rgb8) : preGuidedBaked.applyRaw16(raw16[0],raw16[1],raw16[2]);
                         const float pixelLuma=static_cast<float>(std::clamp(0.2126*pixel[0]+0.7152*pixel[1]+0.0722*pixel[2],0.0,1.0));
                         const double baseLuma=static_cast<double>(sampleGuidedValue(guidedField,uCoord,vCoord,pixelLuma));
                         cachedBaseLuma=baseLuma;
@@ -1072,8 +1092,8 @@ static void renderImage(const std::string& source,const std::string& lut,const s
                 for(int i=0;i<workerCount;++i) {
                     const int begin=first+(last-first)*i/workerCount;
                     const int end=first+(last-first)*(i+1)/workerCount;
-                    if(workerCount==1) colorRows(begin,end,first);
-                    else tasks.push_back(std::async(std::launch::async,colorRows,begin,end,first));
+                    if(workerCount==1) colorRows(begin,end,first,i);
+                    else tasks.push_back(std::async(std::launch::async,colorRows,begin,end,first,i));
                 }
                 for(auto& task:tasks) task.get();
             }

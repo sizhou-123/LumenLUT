@@ -289,8 +289,9 @@ vec3 compressGamutLinear(vec3 xyz, int space, float strength) {
 
 vec3 applyHighlightRolloff(vec3 lin, float strength) {
     if (strength <= 1e-6) return clamp(lin, 0.0, 1.0);
-    float knee = 0.88 - 0.28 * strength;
-    float head = max(1e-6, 1.0 - knee);
+    float t = min(1.0, 4.0 * strength);
+    float head = 0.28 * strength + 0.12 * t * (2.0 - t);
+    float knee = 1.0 - head;
     float peak = max(0.0, max(lin.r, max(lin.g, lin.b)));
     if (peak > knee) {
         float luma = max(0.0, 0.2126 * lin.r + 0.7152 * lin.g + 0.0722 * lin.b);
@@ -324,28 +325,47 @@ vec3 srgbToOklab(vec3 rgb) {
     );
 }
 
-vec3 oklabToSrgbGamutSafe(float L, float a, float b) {
-    float ol = L + 0.3963377774 * a + 0.2158037573 * b;
-    float om = L - 0.1055613458 * a - 0.0638541728 * b;
-    float os = L - 0.0894841775 * a - 1.2914855480 * b;
-    float l3 = ol * ol * ol;
-    float m3 = om * om * om;
-    float s3 = os * os * os;
-    float r = +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
-    float g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
-    float bl = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3;
-    float neutral = clamp(L * L * L, 0.0, 1.0);
-    float t = 1.0;
-    if (r < 0.0 && neutral > r) t = min(t, neutral / (neutral - r));
-    else if (r > 1.0 && r > neutral) t = min(t, (1.0 - neutral) / (r - neutral));
-    if (g < 0.0 && neutral > g) t = min(t, neutral / (neutral - g));
-    else if (g > 1.0 && g > neutral) t = min(t, (1.0 - neutral) / (g - neutral));
-    if (bl < 0.0 && neutral > bl) t = min(t, neutral / (neutral - bl));
-    else if (bl > 1.0 && bl > neutral) t = min(t, (1.0 - neutral) / (bl - neutral));
-    r = clamp(neutral + t * (r - neutral), 0.0, 1.0);
-    g = clamp(neutral + t * (g - neutral), 0.0, 1.0);
-    bl = clamp(neutral + t * (bl - neutral), 0.0, 1.0);
-    return vec3(linearToSrgbScalar(r), linearToSrgbScalar(g), linearToSrgbScalar(bl));
+// Keep this projection in sync with color_core.cpp, including the blue cusp.
+vec3 linearAtChroma(float L, vec3 d, float t) {
+    vec3 v = vec3(L) + t * d;
+    return mulRowMat(
+        vec3(4.0767416621, -3.3077115913, 0.2309699292),
+        vec3(-1.2684380046, 2.6097574011, -0.3413193965),
+        vec3(-0.0041960863, -0.7034186147, 1.7076147010), v * v * v);
+}
+
+float gamutMargin(vec3 c, float relief) {
+    return min(min(c.r + relief * c.g, min(c.g, c.b)), 1.0 - max(c.r, max(c.g, c.b)));
+}
+
+vec3 oklabToSrgbGamutSafe(float lightness, float a, float b) {
+    float L = clamp(lightness, 0.0, 1.0);
+    if (L == 0.0 || L == 1.0) return vec3(L);
+    vec3 d = vec3(0.3963377774 * a + 0.2158037573 * b, -0.1055613458 * a - 0.0638541728 * b,
+                  -0.0894841775 * a - 1.2914855480 * b);
+    vec3 rgb = linearAtChroma(L, d, 1.0);
+    if (gamutMargin(rgb, 0.0) < -1e-7) {
+        float relief = b < 0.0 ? 0.10 * smoothstep(-0.120, -0.104, a / -b) : 0.0;
+        if (gamutMargin(rgb, relief) < 0.0) {
+            float lo = 0.0, hi = 1.0;
+            vec3 inside = vec3(L * L * L), outside = rgb;
+            for (int i = 0; i < 10; ++i) {
+                float mid = 0.5 * (lo + hi);
+                vec3 candidate = linearAtChroma(L, d, mid);
+                if (gamutMargin(candidate, relief) >= 0.0) { lo = mid; inside = candidate; }
+                else { hi = mid; outside = candidate; }
+            }
+            float fraction = 1.0;
+            for (int c = 0; c < 3; ++c) {
+                float x = inside[c] + (c == 0 ? relief * inside.g : 0.0);
+                float y = outside[c] + (c == 0 ? relief * outside.g : 0.0);
+                if (y < 0.0) fraction = min(fraction, x / (x - y));
+                if (outside[c] > 1.0) fraction = min(fraction, (1.0 - inside[c]) / (outside[c] - inside[c]));
+            }
+            rgb = linearAtChroma(L, d, lo + (hi - lo) * fraction);
+        }
+    }
+    return vec3(linearToSrgbScalar(rgb.r), linearToSrgbScalar(rgb.g), linearToSrgbScalar(rgb.b));
 }
 
 vec3 adjustToneV1(vec3 rgb, float contrast, float saturation) {

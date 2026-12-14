@@ -34,10 +34,12 @@ Pixel whitePointForTemperature(double temperature, double tint = 0.0);
 Pixel jpegReferenceWhite();
 Matrix3 bradfordAdaptation(Pixel sourceWhite, Pixel destinationWhite);
 // Creative adjustments in delivery sRGB, after LUT mixing. Neutral is bit-exact.
+Pixel oklabToSrgbGamutSafe(double L, double a, double b);
 Pixel adjustTone(Pixel rgb, double contrast, double saturation);
 Pixel adjustTone(Pixel rgb, double contrast, double saturation, double vibrance, double colorDensity, PipelineVersion version);
 Pixel encode(Pixel xyz, Space space);
 Pixel decode(Pixel rgb, Space space);
+Pixel xyzToLinearSrgb(Pixel xyz);
 Pixel decodeSrgb8(unsigned char red, unsigned char green, unsigned char blue);
 Pixel render(Pixel xyz, const Cube& cube, Space input, Space output, double strength, double ev);
 // Stage B (v2) color algorithms: gamut compression, highlight rolloff, memory HSL, local highlights/shadows.

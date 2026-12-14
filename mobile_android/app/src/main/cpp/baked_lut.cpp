@@ -4,36 +4,33 @@
 #include <cmath>
 #include <future>
 #include <stdexcept>
+#include <utility>
 
 namespace sony {
 namespace {
 
-const std::array<float, 65536>& rawShaperLut() {
+// Only used for lattice coordinates. Exact evaluations keep the original
+// XYZ16 values, including negative RGB and recoverable values above white.
+float encodedCoordinate(double linear) {
+    constexpr int steps = 8192;
     static const auto table = [] {
-        std::array<float, 65536> vals{};
-        for (int i = 0; i < 65536; ++i) {
-            const double t = static_cast<double>(i) / 65535.0;
-            vals[i] = static_cast<float>(std::pow(t, 1.0 / 2.4));
+        std::array<float, steps+1> t{};
+        for (int i=0; i<=steps; ++i) {
+            const double v = double(i)/steps;
+            t[i] = float(v <= .0031308 ? 12.92*v : 1.055*std::pow(v,1./2.4)-.055);
         }
-        return vals;
+        return t;
     }();
-    return table;
+    const double u = linear * steps;
+    const int i = std::min(int(u), steps-1);
+    return table[i] + float(u-i)*(table[i+1]-table[i]);
 }
-
-}  // namespace
-
-float BakedColorLut::raw16ToShaper(unsigned short v) {
-    return rawShaperLut()[v];
-}
-
-double BakedColorLut::shaperToUnitLinear(double s) {
-    return std::pow(std::clamp(s, 0.0, 1.0), 2.4);
-}
+} // namespace
 
 BakedColorLut BakedColorLut::bake(
     int gridSize,
-    bool rawShaper,
-    const std::function<Pixel(Pixel)>& evalFn,
+    double rawScale,
+    std::function<Pixel(Pixel)> evalFn,
     int workers,
     const std::atomic<bool>& cancelled
 ) {
@@ -42,9 +39,12 @@ BakedColorLut BakedColorLut::bake(
     }
     BakedColorLut baked;
     baked.size_ = gridSize;
-    baked.rawShaper_ = rawShaper;
+    if (!std::isfinite(rawScale) || rawScale < 0. || !evalFn)
+        throw std::invalid_argument("Invalid baked LUT transform");
+    baked.rawScale_ = rawScale;
+    baked.exact_ = std::move(evalFn);
     const size_t totalNodes = static_cast<size_t>(gridSize) * gridSize * gridSize;
-    baked.table_.resize(totalNodes * 3);
+    baked.table_.resize(totalNodes);
 
     const double denom = static_cast<double>(gridSize - 1);
     const int workerCount = std::clamp(workers, 1, 8);
@@ -53,18 +53,14 @@ BakedColorLut BakedColorLut::bake(
         for (int ib = bStart; ib < bEnd; ++ib) {
             if (cancelled.load()) throw std::runtime_error("Cancelled");
             const double sb = static_cast<double>(ib) / denom;
-            const double vb = rawShaper ? shaperToUnitLinear(sb) : sb;
             for (int ig = 0; ig < gridSize; ++ig) {
                 const double sg = static_cast<double>(ig) / denom;
-                const double vg = rawShaper ? shaperToUnitLinear(sg) : sg;
                 for (int ir = 0; ir < gridSize; ++ir) {
-                    const double sr = static_cast<double>(ir) / denom;
-                    const double vr = rawShaper ? shaperToUnitLinear(sr) : sr;
-                    const Pixel out = evalFn({vr, vg, vb});
-                    const size_t idx = ((static_cast<size_t>(ib) * gridSize + ig) * gridSize + ir) * 3;
-                    baked.table_[idx + 0] = static_cast<float>(std::clamp(out[0], 0.0, 1.0));
-                    baked.table_[idx + 1] = static_cast<float>(std::clamp(out[1], 0.0, 1.0));
-                    baked.table_[idx + 2] = static_cast<float>(std::clamp(out[2], 0.0, 1.0));
+                    const Pixel encoded{ir/denom, sg, sb};
+                    const Pixel out = baked.exact_(rawScale>0 ? decode(encoded,Space::Srgb) : encoded);
+                    const size_t idx = (static_cast<size_t>(ib) * gridSize + ig) * gridSize + ir;
+                    baked.table_[idx] = {float(std::clamp(out[0],0.,1.)), float(std::clamp(out[1],0.,1.)),
+                                         float(std::clamp(out[2],0.,1.)), 0.f};
                 }
             }
         }
@@ -82,65 +78,91 @@ BakedColorLut BakedColorLut::bake(
         }
         for (auto& t : tasks) t.get();
     }
+    baked.measureCurvature(cancelled);
     return baked;
 }
 
-Pixel BakedColorLut::applyUnitFloat(float u0, float u1, float u2) const {
+void BakedColorLut::measureCurvature(const std::atomic<bool>& cancelled) {
     const int n = size_;
-    const float scale = static_cast<float>(n - 1);
-    const float x0 = std::clamp(u0, 0.0f, 1.0f) * scale;
-    const float x1 = std::clamp(u1, 0.0f, 1.0f) * scale;
-    const float x2 = std::clamp(u2, 0.0f, 1.0f) * scale;
-
-    int l0 = std::min(static_cast<int>(x0), n - 2);
-    int l1 = std::min(static_cast<int>(x1), n - 2);
-    int l2 = std::min(static_cast<int>(x2), n - 2);
-
-    const float f[3]{x0 - l0, x1 - l1, x2 - l2};
-    int order[3]{0, 1, 2};
-    if (f[order[1]] > f[order[0]]) std::swap(order[0], order[1]);
-    if (f[order[2]] > f[order[1]]) std::swap(order[1], order[2]);
-    if (f[order[1]] > f[order[0]]) std::swap(order[0], order[1]);
-
-    const float* tbl = table_.data();
-    const size_t strideY = static_cast<size_t>(n);
-    const size_t strideZ = strideY * strideY;
-
-    auto fetch = [&](int r, int g, int b, float out[3]) {
-        const size_t off = (static_cast<size_t>(b) * strideZ + static_cast<size_t>(g) * strideY + static_cast<size_t>(r)) * 3;
-        out[0] = tbl[off + 0];
-        out[1] = tbl[off + 1];
-        out[2] = tbl[off + 2];
-    };
-
-    float res[3], prev[3];
-    fetch(l0, l1, l2, res);
-    prev[0] = res[0]; prev[1] = res[1]; prev[2] = res[2];
-
-    for (int i = 0; i < 3; ++i) {
-        const int axis = order[i];
-        if (axis == 0) ++l0;
-        else if (axis == 1) ++l1;
-        else ++l2;
-        float cur[3];
-        fetch(l0, l1, l2, cur);
-        const float w = f[axis];
-        res[0] += w * (cur[0] - prev[0]);
-        res[1] += w * (cur[1] - prev[1]);
-        res[2] += w * (cur[2] - prev[2]);
-        prev[0] = cur[0]; prev[1] = cur[1]; prev[2] = cur[2];
+    if (n < 3) return;
+    // All seven edge directions of the six tetrahedra, including diagonals
+    // so a cross-channel term isn't invisible. Use one-sided differences
+    // on grid faces. A shared vertex weight keeps cell transitions continuous.
+    const int strides[] = {1, n, n*n, 1+n, 1+n*n, n+n*n, 1+n+n*n};
+    for (int z=0; z<n; ++z) {
+        if (cancelled.load()) throw std::runtime_error("Cancelled");
+        for (int y=0; y<n; ++y) for (int x=0; x<n; ++x) {
+            const int i=(z*n+y)*n+x;
+            const int j=(std::clamp(z,1,n-2)*n + std::clamp(y,1,n-2))*n + std::clamp(x,1,n-2);
+            const auto& center=table_[j];
+            float peak=0.f;
+            for (int d : strides) {
+                const auto& m=table_[j-d];
+                const auto& p=table_[j+d];
+                peak=std::max({peak, std::abs(m.r+p.r-2.f*center.r), std::abs(m.g+p.g-2.f*center.g),
+                               std::abs(m.b+p.b-2.f*center.b)});
+            }
+            table_[i].curvature=std::min(18.f,255.f*peak);
+        }
     }
-    return {res[0], res[1], res[2]};
+}
+
+Pixel BakedColorLut::lookup(float r, float g, float b, Pixel original) const {
+    const int n=size_;
+    const float scale=float(n-1);
+    const float x=r*scale, y=g*scale, z=b*scale;
+    const int ix=std::min(int(x),n-2), iy=std::min(int(y),n-2), iz=std::min(int(z),n-2);
+    struct Axis { float f; int stride; };
+    Axis u{x-ix,1}, v{y-iy,n}, w{z-iz,n*n};
+    if (v.f>u.f) std::swap(u,v);
+    if (w.f>v.f) std::swap(v,w);
+    if (v.f>u.f) std::swap(u,v);
+    const Node* base=table_.data()+(iz*n+iy)*n+ix;
+    const Node& a=base[0];
+    const Node& p=base[u.stride];
+    const Node& q=base[u.stride+v.stride];
+    const Node& d=base[1+n+n*n];
+    auto mix = [&](float av, float pv, float qv, float dv) {
+        return av+u.f*(pv-av)+v.f*(qv-pv)+w.f*(dv-qv);
+    };
+    // Score in 8-bit levels of second difference, not output error. For
+    // a quadratic, the edge midpoint error is one eighth of this score.
+    constexpr float refineStart=5.f, refineFull=9.f;
+    float risk=mix(a.curvature,p.curvature,q.curvature,d.curvature);
+    if (rawScale_>0.) {
+        // Outside the RGB cube we evaluate exactly. Fade the last quarter
+        // cell to that same result to avoid seams at white or channel zero.
+        const float edge=std::min({x,y,z,scale-x,scale-y,scale-z});
+        risk=std::max(risk,refineFull-4.f*(refineFull-refineStart)*edge);
+    }
+    if (risk>=refineFull) return exact_(original);
+    Pixel result{mix(a.r,p.r,q.r,d.r),mix(a.g,p.g,q.g,d.g),mix(a.b,p.b,q.b,d.b)};
+    if (risk>refineStart) {
+        const Pixel exact=exact_(original);
+        const double t=(risk-refineStart)/(refineFull-refineStart);
+        const double alpha=t*t*(3.-2.*t);
+        for (int i=0; i<3; ++i) result[i]+=alpha*(exact[i]-result[i]);
+    }
+    return result;
+}
+
+Pixel BakedColorLut::applyUnitFloat(float r, float g, float b) const {
+    r=std::clamp(r,0.f,1.f);
+    g=std::clamp(g,0.f,1.f);
+    b=std::clamp(b,0.f,1.f);
+    return lookup(r,g,b,{r,g,b});
 }
 
 Pixel BakedColorLut::applyRgb8(unsigned char r, unsigned char g, unsigned char b) const {
-    constexpr float inv255 = 1.0f / 255.0f;
-    return applyUnitFloat(r * inv255, g * inv255, b * inv255);
+    constexpr float f=1.f/255.f;
+    return lookup(r*f,g*f,b*f,{r/255.,g/255.,b/255.});
 }
 
 Pixel BakedColorLut::applyRaw16(unsigned short x, unsigned short y, unsigned short z) const {
-    const auto& shaper = rawShaperLut();
-    return applyUnitFloat(shaper[x], shaper[y], shaper[z]);
+    const Pixel xyz{x/65535.*rawScale_, y/65535.*rawScale_, z/65535.*rawScale_};
+    const Pixel c=xyzToLinearSrgb(xyz);
+    for (double ch:c) if (ch<0. || ch>1.) return exact_(xyz);
+    return lookup(encodedCoordinate(c[0]),encodedCoordinate(c[1]),encodedCoordinate(c[2]),xyz);
 }
 
 }  // namespace sony

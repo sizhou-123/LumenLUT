@@ -1,5 +1,9 @@
 # 阶段交接
 
+## Android 0.8.2 · 2026-12-14
+
+[本次调色算法、精度、耗时和验证范围](docs/android-0.8.2-precision.md)。原生精度测试入口为 `precision_tests.cpp`。改动 OKLab 色域映射时，需同步检查 `color_core.cpp` 和 `GpuShaders.kt`。实机重点看深蓝灯光、近白高光渐变、广色域 RAW 与蒙版边缘的预览和导出一致性。
+
 ## 阶段 D-1 深度审查修复（Android 0.8.1 / versionCode 26）· 2026-12-09
 
 - 当前 Android **0.8.1 / versionCode 26**。主安装包：`dist/android-0.8.1-phase-d-fix/SonyLUTStudio-0.8.1-debug.apk`（SHA256 `2bf00354dd8cc2c28d7512a5a3765ac558c8e725e7201dee48d39c38c4f3ac71`，**34.9 MiB** / `36,590,223` 字节）；测试包同目录 `SonyLUTStudio-0.8.1-androidTest.apk`（SHA256 `3acade75dd1e08619610c42cb6214ab1e9555b9d6feaf6b6e6590a39207e395b`，**2.67 MiB** / `2,802,286` 字节）。

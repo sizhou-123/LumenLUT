@@ -6,18 +6,18 @@
 
 namespace sony {
 
-// Pre-baked 3D lookup table in perceptual sRGB/shaper space for fast full-resolution export.
-// Replaces per-pixel transcendental math + Bradford + OKLab + 3D LUT with a single tetrahedral fetch.
+// Tetrahedral interpolation in encoded RGB. High-curvature areas blend
+// toward the original transform instead of interpolating across a hard edge.
 class BakedColorLut {
 public:
     int size() const { return size_; }
     bool empty() const { return size_ < 2 || table_.empty(); }
-    bool usesRawShaper() const { return rawShaper_; }
-
+    // rawScale > 0 takes actual linear XYZ as transform input. Zero takes
+    // sRGB. Captures in evalFn must stay valid throughout the render.
     static BakedColorLut bake(
         int gridSize,
-        bool rawShaper,
-        const std::function<Pixel(Pixel)>& evalFn,
+        double rawScale,
+        std::function<Pixel(Pixel)> evalFn,
         int workers,
         const std::atomic<bool>& cancelled
     );
@@ -27,14 +27,14 @@ public:
     Pixel applyRgb8(unsigned char r, unsigned char g, unsigned char b) const;
     Pixel applyRaw16(unsigned short x, unsigned short y, unsigned short z) const;
 
-    // Exposed for unit testing of shaper roundtrip accuracy.
-    static float raw16ToShaper(unsigned short v);
-    static double shaperToUnitLinear(double s);
-
 private:
+    struct alignas(16) Node { float r, g, b, curvature; };
+    Pixel lookup(float x, float y, float z, Pixel original) const;
+    void measureCurvature(const std::atomic<bool>& cancelled);
     int size_ = 0;
-    bool rawShaper_ = false;
-    std::vector<float> table_; // size_^3 * 3 in (b, g, r) order matching Cube::apply.
+    double rawScale_ = 0.;
+    std::function<Pixel(Pixel)> exact_;
+    std::vector<Node> table_;
 };
 
 }  // namespace sony

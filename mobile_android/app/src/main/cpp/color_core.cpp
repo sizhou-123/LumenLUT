@@ -40,25 +40,57 @@ Pixel srgbToOklabTriple(Pixel rgb) {
         0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086758033 * s_
     };
 }
-Pixel oklabToSrgbGamutSafe(double L, double a, double b) {
-    const double ol = L + 0.3963377774 * a + 0.2158037573 * b;
-    const double om = L - 0.1055613458 * a - 0.0638541728 * b;
-    const double os = L - 0.0894841775 * a - 1.2914855480 * b;
-    const double l3 = ol * ol * ol, m3 = om * om * om, s3 = os * os * os;
-    double r = +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
-    double g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
-    double bl = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3;
-    const double neutral = std::clamp(L * L * L, 0.0, 1.0);
-    double t = 1.0;
-    for (double ch : {r, g, bl}) {
-        if (ch < 0.0 && neutral > ch) t = std::min(t, neutral / (neutral - ch));
-        else if (ch > 1.0 && ch > neutral) t = std::min(t, (1.0 - neutral) / (ch - neutral));
-    }
-    r = std::clamp(neutral + t * (r - neutral), 0.0, 1.0);
-    g = std::clamp(neutral + t * (g - neutral), 0.0, 1.0);
-    bl = std::clamp(neutral + t * (bl - neutral), 0.0, 1.0);
-    return {linearToSrgbScalar(r), linearToSrgbScalar(g), linearToSrgbScalar(bl)};
+// At fixed OKLab L and hue, each linear channel is cubic in chroma.
+// Test in linear light, before the transfer function can hide excursions.
+Pixel linearAtChroma(double L, const Pixel& d, double t) {
+    const double l=L+t*d[0], m=L+t*d[1], s=L+t*d[2];
+    const double l3=l*l*l, m3=m*m*m, s3=s*s*s;
+    return { 4.0767416621*l3 - 3.3077115913*m3 + 0.2309699292*s3,
+            -1.2684380046*l3 + 2.6097574011*m3 - 0.3413193965*s3,
+            -0.0041960863*l3 - 0.7034186147*m3 + 1.7076147010*s3};
 }
+
+double gamutMargin(Pixel c, double blueRelief) {
+    return std::min({c[0]+blueRelief*c[1], c[1], c[2], 1.-c[0], 1.-c[1], 1.-c[2]});
+}
+} // namespace
+
+Pixel oklabToSrgbGamutSafe(double L, double a, double b) {
+    L = std::clamp(L, 0., 1.);
+    if (L == 0. || L == 1.) return {L,L,L};
+    const Pixel d{.3963377774*a + .2158037573*b, -.1055613458*a - .0638541728*b,
+                  -.0894841775*a - 1.2914855480*b};
+    Pixel rgb = linearAtChroma(L,d,1.);
+    if (gamutMargin(rgb,0.) < -1e-7) {
+        // Near pure blue the red channel dips just below zero then re-enters
+        // the gamut. Taper a small allowance toward that cusp to avoid
+        // turning pure blue visibly green on a tiny saturation increase.
+        const double relief = b < 0. ? .10*smoothstepUnit(-.120,-.104,a/-b) : 0.;
+        if (gamutMargin(rgb,relief) < 0.) {
+            double lo=0., hi=1.;
+            Pixel inside{L*L*L,L*L*L,L*L*L}, outside=rgb;
+            for (int i=0; i<10; ++i) {
+                const double mid=.5*(lo+hi);
+                const Pixel candidate=linearAtChroma(L,d,mid);
+                if (gamutMargin(candidate,relief) >= 0.) { lo=mid; inside=candidate; }
+                else { hi=mid; outside=candidate; }
+            }
+            // Intersect each plane separately. The minimum of all margins
+            // can switch planes at a cusp and gives a biased secant step.
+            double step=1.;
+            for (int c=0; c<3; ++c) {
+                const double x=inside[c]+(c==0 ? relief*inside[1] : 0.);
+                const double y=outside[c]+(c==0 ? relief*outside[1] : 0.);
+                if (y<0.) step=std::min(step,x/(x-y));
+                if (outside[c]>1.) step=std::min(step,(1.-inside[c])/(outside[c]-inside[c]));
+            }
+            rgb=linearAtChroma(L,d,lo+(hi-lo)*step);
+        }
+    }
+    return {linearToSrgbScalar(rgb[0]),linearToSrgbScalar(rgb[1]),linearToSrgbScalar(rgb[2])};
+}
+
+namespace {
 Pixel multiply(const double m[3][3], Pixel p) {
     Pixel result{};
     for (int i=0;i<3;++i) for (int j=0;j<3;++j) result[i]+=m[i][j]*p[j];
@@ -155,6 +187,7 @@ Pixel decode(Pixel rgb, Space space) {
     }
     return multiply(space==Space::Slog3?cine:(space==Space::Gamma24?rec709:srgb),rgb);
 }
+Pixel xyzToLinearSrgb(Pixel xyz) { return multiply(srgbInverse,xyz); }
 Pixel decodeSrgb8(unsigned char red,unsigned char green,unsigned char blue) {
     static const auto linear=[] {
         std::array<double,256> values{};
@@ -303,23 +336,9 @@ Pixel adjustTone(Pixel rgb,double contrast,double saturation,double vibrance,dou
         }
     }
     if(saturation==1.0 && vibrance==0.0 && colorDensity==0.0) return rgb;
-    auto srgbToLinear=[](double v) {
-        v=std::clamp(v,0.0,1.0);
-        return v<=0.04045 ? v/12.92 : std::pow((v+0.055)/1.055,2.4);
-    };
-    auto linearToSrgb=[](double v) {
-        v=std::clamp(v,0.0,1.0);
-        return v<=0.0031308 ? 12.92*v : 1.055*std::pow(v,1.0/2.4)-0.055;
-    };
-    const double lr=srgbToLinear(rgb[0]), lg=srgbToLinear(rgb[1]), lb=srgbToLinear(rgb[2]);
-    const double l_=std::cbrt(std::max(0.0,0.4122214708*lr+0.5363325363*lg+0.0514459929*lb));
-    const double m_=std::cbrt(std::max(0.0,0.2119034982*lr+0.6806995451*lg+0.1073969566*lb));
-    const double s_=std::cbrt(std::max(0.0,0.0883024619*lr+0.2817188376*lg+0.6299787005*lb));
-    double L=std::clamp(0.2104542553*l_+0.7936177850*m_-0.0040720468*s_,0.0,1.0);
-    double a=1.9779984951*l_-2.4285922050*m_+0.4505937099*s_;
-    double b=0.0259040371*l_+0.7827717662*m_-0.8086758033*s_;
+    auto [L,a,b]=srgbToOklabTriple(rgb);
     if(saturation==0.0) {
-        const double mono=linearToSrgb(L*L*L);
+        const double mono=linearToSrgbScalar(L*L*L);
         return {mono,mono,mono};
     }
     const double chroma=std::hypot(a,b);
@@ -343,23 +362,7 @@ Pixel adjustTone(Pixel rgb,double contrast,double saturation,double vibrance,dou
             L=std::clamp(L*(1.0-colorDensity*0.55*densityWeight*(1.0-0.30*L)),0.0,1.0);
         }
     }
-    const double ol=L+0.3963377774*a+0.2158037573*b;
-    const double om=L-0.1055613458*a-0.0638541728*b;
-    const double os=L-0.0894841775*a-1.2914855480*b;
-    const double l3=ol*ol*ol, m3=om*om*om, s3=os*os*os;
-    double r=+4.0767416621*l3-3.3077115913*m3+0.2309699292*s3;
-    double g=-1.2684380046*l3+2.6097574011*m3-0.3413193965*s3;
-    double bl=-0.0041960863*l3-0.7034186147*m3+1.7076147010*s3;
-    const double neutral=std::clamp(L*L*L,0.0,1.0);
-    double t=1.0;
-    for(double ch:{r,g,bl}) {
-        if(ch<0.0 && neutral>ch) t=std::min(t,neutral/(neutral-ch));
-        else if(ch>1.0 && ch>neutral) t=std::min(t,(1.0-neutral)/(ch-neutral));
-    }
-    r=std::clamp(neutral+t*(r-neutral),0.0,1.0);
-    g=std::clamp(neutral+t*(g-neutral),0.0,1.0);
-    bl=std::clamp(neutral+t*(bl-neutral),0.0,1.0);
-    return {linearToSrgb(r),linearToSrgb(g),linearToSrgb(bl)};
+    return oklabToSrgbGamutSafe(L,a,b);
 }
 Pixel render(Pixel xyz,const Cube& cube,Space input,Space output,double strength,double ev) {
     if(input!=Space::Srgb && input!=Space::Slog3) throw std::invalid_argument("Unsupported input space");
@@ -408,8 +411,11 @@ Pixel applyHighlightRolloff(Pixel linearRgb, double strength) {
     if(strength<=1e-6) {
         return {std::clamp(linearRgb[0],0.0,1.0), std::clamp(linearRgb[1],0.0,1.0), std::clamp(linearRgb[2],0.0,1.0)};
     }
-    const double knee=0.88-0.28*strength;
-    const double head=std::max(1e-6, 1.0-knee);
+    // Approach hard clipping continuously, matching the old shoulder and
+    // its slope at 25% and above (including the default 35%).
+    const double t=std::min(1.,4.*strength);
+    const double head=0.28*strength+0.12*t*(2.-t);
+    const double knee=1.-head;
     const double peak=std::max({linearRgb[0],linearRgb[1],linearRgb[2],0.0});
     if(peak>knee) {
         const double luma=std::max(0.0, 0.2126*linearRgb[0]+0.7152*linearRgb[1]+0.0722*linearRgb[2]);

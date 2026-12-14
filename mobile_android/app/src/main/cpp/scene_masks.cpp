@@ -43,30 +43,6 @@ LabPixel srgbToOklab(double r, double g, double b) {
     };
 }
 
-Pixel oklabToSrgb(double L, double a, double b) {
-    auto toSrgb = [](double v) {
-        v = std::clamp(v, 0.0, 1.0);
-        return v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1.0 / 2.4) - 0.055;
-    };
-    const double ol = L + 0.3963377774 * a + 0.2158037573 * b;
-    const double om = L - 0.1055613458 * a - 0.0638541728 * b;
-    const double os = L - 0.0894841775 * a - 1.2914855480 * b;
-    const double l3 = ol * ol * ol, m3 = om * om * om, s3 = os * os * os;
-    double r = +4.0767416621 * l3 - 3.3077115913 * m3 + 0.2309699292 * s3;
-    double g = -1.2684380046 * l3 + 2.6097574011 * m3 - 0.3413193965 * s3;
-    double bl = -0.0041960863 * l3 - 0.7034186147 * m3 + 1.7076147010 * s3;
-    const double neutral = std::clamp(L * L * L, 0.0, 1.0);
-    double t = 1.0;
-    for (double ch : {r, g, bl}) {
-        if (ch < 0.0 && neutral > ch) t = std::min(t, neutral / (neutral - ch));
-        else if (ch > 1.0 && ch > neutral) t = std::min(t, (1.0 - neutral) / (ch - neutral));
-    }
-    r = std::clamp(neutral + t * (r - neutral), 0.0, 1.0);
-    g = std::clamp(neutral + t * (g - neutral), 0.0, 1.0);
-    bl = std::clamp(neutral + t * (bl - neutral), 0.0, 1.0);
-    return {toSrgb(r), toSrgb(g), toSrgb(bl)};
-}
-
 double labDistSq(const LabPixel& x, const LabPixel& y) {
     const double dL = x.L - y.L;
     const double da = x.a - y.a;
@@ -838,7 +814,7 @@ Pixel applyPreparedMaskLayer(Pixel srgb, double baseLuma, double maskWeight, con
         const double deltaL = layer.highlights * 0.24 * hiW * (1.0 - lp.L * 0.35) +
                               layer.shadows * 0.28 * shW * (1.0 - lp.L * 0.55);
         lp.L = std::clamp(lp.L + deltaL, 0.0, 1.0);
-        graded = oklabToSrgb(lp.L, lp.a, lp.b);
+        graded = oklabToSrgbGamutSafe(lp.L, lp.a, lp.b);
     }
 
     // 3. Local S-curve contrast and OKLab saturation.

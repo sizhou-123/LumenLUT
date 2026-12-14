@@ -1,5 +1,9 @@
 # Sony LUT Studio 项目状态
 
+## Android 0.8.2 本地调色优化 · 2026-12-14
+
+版本号 27。GitHub 公开包在 `dist/github-release-v0.8.2/SonyLUTStudio-0.8.2-debug.apk`，不附带第三方 LUT。本轮改动覆盖 V2 色域映射、较低强度的高光滚降、RAW 和 JPEG 加速表，未改桌面端。原生 7 组、V1 向量 4,680 组和 Android 本地 101 项测试通过。详见[调色验证与耗时对照](docs/android-0.8.2-precision.md)。尚未在手机上实测。
+
 ## 阶段 D-1 深度审查修复（Android 0.8.1 / versionCode 26）· 2026-12-09
 
 - **范围与约束**：针对 `0.8.0` 阶段 D-1 深度审查发现的 6 项问题集中修复并升级 Android 至 `0.8.1 / versionCode 26`；未改动 `desktop_windows/`，所有变更仅保留在 E 盘主仓库与 D 盘工具链目录。

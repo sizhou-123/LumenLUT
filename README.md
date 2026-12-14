@@ -8,7 +8,7 @@
 兼含 Windows / Python 离线 LUT 分析、机身配方反推与共享色彩契约引擎
 
 [![CI](https://github.com/sizhou-123/sony-lut-studio/actions/workflows/phase-checks.yml/badge.svg)](https://github.com/sizhou-123/sony-lut-studio/actions/workflows/phase-checks.yml)
-![Android Version](https://img.shields.io/badge/Android-v0.8.1%20(code%2026)-0078D4)
+![Android Version](https://img.shields.io/badge/Android-v0.8.2%20(code%2027)-0078D4)
 ![C++20 / NDK](https://img.shields.io/badge/Native-C%2B%2B20%20%7C%20NDK%2028%20%7C%20GLES%203.0-5C2D91)
 ![Python](https://img.shields.io/badge/Python-3.11%2B%20%7C%20v0.4.0-3776AB)
 ![License](https://img.shields.io/badge/License-MIT-2EA043)
@@ -21,7 +21,7 @@
 
 **Sony LUT Studio** 围绕 Sony α 相机（特别是 ILCE-7CM2 / A7C II）打造两套相互兼容的本地色彩工作流：
 
-1. **Android 本地摄影调色与成片主线（[`mobile_android/`](mobile_android/README.md)，当前 `0.8.1` / `versionCode 26`）**：
+1. **Android 本地摄影调色与成片主线（[`mobile_android/`](mobile_android/README.md)，本地 `0.8.2` / `versionCode 27`）**：
    配合 Sony Creators' App 导片后的移动修图场景——用户在手机上手动选择 ARW RAW 或 JPEG 照片与 `.cube` 3D LUT，通过 **OpenGL ES 3.0 GPU 实时预览**（自动 CPU 回退）与 **C++20 原生色彩引擎**（LibRaw + libjpeg-turbo）进行电影级调色、智能分区蒙版与光学胶片氛围渲染，并导出带 sRGB ICC 与 EXIF 元数据的全尺寸 `4:4:4` JPEG 至系统相册 `Pictures/SonyLUTStudio`。
 2. **Windows / Python 离线 LUT 分析与共享契约内核（[`desktop_windows/`](desktop_windows/)、[`shared/`](shared/)）**：
    提供 4 份Draft 2020-12 版本化 JSON Schema 契约、A7C II 机身参数空间定义、离线 3D LUT 色彩分析器（`sony-lut-analyze`，输出 Picture Profile / Creative Look 候选配方）、封闭式校准优化器（`sony-lut-calibrate`）以及可选的 Sony CrSDK C++20 相机通信桥（`desktop_windows/crsdk_bridge/`）。
@@ -96,7 +96,7 @@ ARW (16-bit RAW via LibRaw) / JPEG (via libjpeg-turbo)
 
 ### 1. 安装 Android App（APK）
 
-1. 前往本仓库的 [GitHub Releases (`v0.8.1`)](https://github.com/sizhou-123/sony-lut-studio/releases/tag/v0.8.1) 下载 `SonyLUTStudio-0.8.1-debug.apk`（仅含开源代码与授权许可文本，不含第三方 `.cube` 文件）。
+1. 前往本仓库的 [GitHub Releases (`v0.8.2`)](https://github.com/sizhou-123/sony-lut-studio/releases/tag/v0.8.2) 下载 `SonyLUTStudio-0.8.2-debug.apk`（仅含开源代码与授权许可文本，不含第三方 `.cube` 文件）。
 2. 在 Android 10+（`minSdk 29`）手机上安装该调试签名 APK。
 3. 使用 Sony Creators' App 将相机中的 `.ARW` 或 `.JPG` 照片保存到手机相册/本地文件。
 4. 打开 **Sony LUT Studio**：
@@ -171,6 +171,7 @@ sony-lut-studio/
 > [!IMPORTANT]
 > 本项目严格区分**本机自动化测试 / 桌面宿主评测**与**真实 Android 手机端硬件验收**，不把电脑跑分或测试报告等同于真机表现：
 
+- [Android 0.8.2 本地构建的调色改动与验证数据](docs/android-0.8.2-precision.md)。
 - **已完成本机全量验证（Android `0.8.1` / `versionCode 26`）**：
   - **Native C++ CTest**：`6/6` 通过（涵盖色彩边界、缓存失效、阶段 B 宽容度、智能场景蒙版、阶段 C 视口瓦片与烘焙、阶段 D 光学柔光/红晕/颗粒及真实 `srgb.icc` 导出）。
   - **`v1` 黄金向量回归**：4680 组参考向量最大绝对误差 `8.79676755e-10`（远低于 `1e-4` 门槛）。

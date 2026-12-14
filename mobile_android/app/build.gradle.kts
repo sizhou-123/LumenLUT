@@ -19,8 +19,8 @@ android {
         minSdk = 29
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 34
-        versionCode = 26
-        versionName = "0.8.1"
+        versionCode = 27
+        versionName = "0.8.2"
         val requestedAbis = (findProperty("abiFilter") as String?)
             ?.split(',')
             ?.map { it.trim() }

@@ -1,4 +1,6 @@
-# Sony LUT Studio Android（`0.8.1` / `versionCode 26`）
+# Sony LUT Studio Android（`0.8.2` / `versionCode 27`）
+
+[0.8.2 调色精度与本机验证](../docs/android-0.8.2-precision.md)
 
 Android 端面向 Sony α 摄影师（如 A7C II 经 Creators' App 导入手机后的本地成片流程）提供离线 16-bit RAW / JPEG 显影、四面体 3D LUT 套色、智能场景分区蒙版、光学柔光/胶片红晕/物理颗粒渲染、OpenGL ES 3.0 GPU 实时预览及全尺寸相册导出。
 
