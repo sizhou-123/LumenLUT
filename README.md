@@ -8,7 +8,7 @@
 （原名 Sony LUT Studio，保留原包名 `studio.sonylut.android` 以支持覆盖升级）  
 兼含 Windows / Python 离线 LUT 分析、机身配方反推与共享色彩契约引擎
 
-[![CI](https://github.com/sizhou-123/sony-lut-studio/actions/workflows/phase-checks.yml/badge.svg)](https://github.com/sizhou-123/sony-lut-studio/actions/workflows/phase-checks.yml)
+[![CI](https://github.com/sizhou-123/LumenLUT/actions/workflows/phase-checks.yml/badge.svg)](https://github.com/sizhou-123/LumenLUT/actions/workflows/phase-checks.yml)
 ![Android Version](https://img.shields.io/badge/Android-v0.9.2%20(code%2030)-0078D4)
 ![C++20 / NDK](https://img.shields.io/badge/Native-C%2B%2B20%20%7C%20NDK%2028%20%7C%20GLES%203.0-5C2D91)
 ![Python](https://img.shields.io/badge/Python-3.11%2B%20%7C%20v0.4.0-3776AB)
@@ -97,13 +97,13 @@ ARW (16-bit RAW via LibRaw) / JPEG (via libjpeg-turbo)
 
 ### 1. 安装 Android App（APK）
 
-1. 前往本仓库的 [GitHub Releases (`v0.8.2`)](https://github.com/sizhou-123/sony-lut-studio/releases/tag/v0.8.2) 下载 `SonyLUTStudio-0.8.2-debug.apk`（仅含开源代码与授权许可文本，不含第三方 `.cube` 文件）。
-2. 在 Android 10+（`minSdk 29`）手机上安装该调试签名 APK。
-3. 使用 Sony Creators' App 将相机中的 `.ARW` 或 `.JPG` 照片保存到手机相册/本地文件。
-4. 打开 **Sony LUT Studio**：
-   - 点击 **「导入照片」** 选择 `.ARW` 或 `.JPG`；
-   - 点击 **「导入新 LUT」** 选择本地 `.cube` 文件，并按 LUT 作者说明指定**输入/输出色彩空间**（如 `S-Log3 / S-Gamut3.Cine` → `sRGB`）；
-   - 在底部 **「色彩 / 色调 / 局部 / 氛围 / 白平衡 / 导出」** 6 个分页调整效果，完成后保存至 `Pictures/SonyLUTStudio`。
+1. 前往本仓库的 [GitHub Releases (`v0.9.2`)](https://github.com/sizhou-123/LumenLUT/releases/tag/v0.9.2) 下载 `LumenLUT-0.9.2-opensource-release.apk`（正式 Release 签名，仅含开源代码与授权许可文本，不含第三方 `.cube` 文件）。
+2. 在 Android 10+（`minSdk 29`）手机上安装该正式签名 APK（若此前装过旧版 debug 签名包，需先备份预设并卸载重装一次）。
+3. 从系统相册/文件管理器直接分享或打开任意主流相机 RAW / HEIC / JPEG 照片或 SDR/Log 视频。
+4. 打开 **光匣 · LumenLUT**：
+   - 点击 **「导入照片」** 或切换至 **「视频」** 模式选择素材；
+   - 点击 **「导入新 LUT」**（或「整理 LUT → 批量/ZIP」）选择本地 `.cube` 文件，并按 LUT 说明指定**输入/输出色彩空间**；
+   - 在底部 **「色彩 / 色调 / 局部 / 氛围 / 白平衡 / 导出」** 面板中调节参数（支持单滑块、逐项眼睛隐藏、直方图/亮度波形与批量导出），照片保存至 `Pictures/LumenLUT`，视频保存至 `Movies/LumenLUT`。
 
 ### 2. 本地源码构建与测试
 
@@ -136,14 +136,14 @@ ARW (16-bit RAW via LibRaw) / JPEG (via libjpeg-turbo)
 ## 仓库目录结构
 
 ```text
-sony-lut-studio/
+LumenLUT/
 ├── mobile_android/                 # Android 主工程 (Kotlin + Jetpack Compose + GLES 3.0 + C++20)
 │   ├── app/src/main/
-│   │   ├── java/studio/sonylut/android/       # UI、状态机、预设、导入库、MediaStore 导出与 gpu/*
-│   │   ├── cpp/                               # C++20 色彩引擎、LibRaw/libjpeg-turbo 管线、6 组 CTest
+│   │   ├── java/studio/sonylut/android/       # 照片/视频 UI、状态机、批量导出、直方图/波形、预设备份与 gpu/*
+│   │   ├── cpp/                               # C++20 色彩引擎、LibRaw/libjpeg-turbo 管线、7 组 CTest
 │   │   ├── assets/                            # srgb.icc、开源许可文本、bundled-luts/说明（不含第三方 .cube）
 │   │   └── res/                               # 系统及动态矢量开屏、图标与主题资源
-│   ├── app/src/test/                          # JVM 单元测试与 Paparazzi 截图基线 (101 项)
+│   ├── app/src/test/                          # JVM 单元测试与 Paparazzi 截图基线 (145 项)
 │   ├── app/src/androidTest/                   # 仪器化设备测试（待真机执行）
 │   ├── third_party/                           # LibRaw 0.21.4 与 libjpeg-turbo 3.0.4 完整源码
 │   └── README.md                              # Android 端详细技术文档
@@ -173,14 +173,13 @@ sony-lut-studio/
 > 本项目严格区分**本机自动化测试 / 桌面宿主评测**与**真实 Android 手机端硬件验收**，不把电脑跑分或测试报告等同于真机表现：
 
 - [Android 0.8.2 本地构建的调色改动与验证数据](docs/android-0.8.2-precision.md)。
-- **已完成本机全量验证（Android `0.8.1` / `versionCode 26`）**：
-  - **Native C++ CTest**：`6/6` 通过（涵盖色彩边界、缓存失效、阶段 B 宽容度、智能场景蒙版、阶段 C 视口瓦片与烘焙、阶段 D 光学柔光/红晕/颗粒及真实 `srgb.icc` 导出）。
+- **已完成本机全量验证（Android `0.9.2` / `versionCode 30`）**：
+  - **Native C++ CTest**：`7/7` 通过（涵盖色彩边界、缓存失效、阶段 B 宽容度、智能场景蒙版、阶段 C 视口瓦片与烘焙、阶段 D 光学柔光/红晕/颗粒、多品牌 Log 与 Display P3 / Adobe RGB ICC 导出）。
   - **`v1` 黄金向量回归**：4680 组参考向量最大绝对误差 `8.79676755e-10`（远低于 `1e-4` 门槛）。
-  - **Python 契约与分析回归**：`150 passed`。
-  - **Android JVM 单元测试 & Paparazzi UI 截图验证**：`101/101` 通过（0 失败 / 0 错误 / 0 跳过）。
-  - **APK 打包与签名校验**：`apksigner` v2 校验通过，`arm64-v8a` 与 `x86_64` 双架构均完整导出全部 16 个 JNI 符号。
+  - **Android JVM 单元测试 & Paparazzi UI 截图验证**：`145/145` 通过（0 失败 / 0 错误 / 0 跳过，含视频多品牌 Log/校色/裁剪、批量导出、直方图/波形、预设备份与 ZIP 批量导入）。
+  - **APK 打包与正式签名校验**：`apksigner` v3 正式 Release 签名校验通过，`arm64-v8a` 与 `x86_64` 双架构齐全；GitHub Actions 3-Job CI 全绿。
 - **待真机验收（`UNVERIFIED_ON_HARDWARE`）**：
-  - 真实 Android 手机（如 Redmi / Sony / 主流骁龙与天玑机型）上的 OpenGL ES 3.0 驱动实测帧率、`RGBA16F` / `RGBA8-HDR` 实际适配、触控手势与视口瓦片体验、SAF 系统选图与 `MediaStore` 相册发布、真机 33MP ARW 导出耗时与峰值内存均尚未在实体手机上完成最终验收。
+  - 真实 Android 手机上的硬件验收清单见 [真机验收矩阵 (`docs/HARDWARE_VERIFICATION_MATRIX.md`)](docs/HARDWARE_VERIFICATION_MATRIX.md)。
 
 ---
 
