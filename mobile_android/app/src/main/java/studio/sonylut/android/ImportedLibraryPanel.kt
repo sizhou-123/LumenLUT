@@ -53,7 +53,8 @@ fun ImportedLibraryPanel(
     onPhoto: () -> Unit,
     onLut: () -> Unit,
     opened: AssetKind? = null,
-    onOpenedChange: ((AssetKind?) -> Unit)? = null
+    onOpenedChange: ((AssetKind?) -> Unit)? = null,
+    showShelf: Boolean = true
 ) {
     var internalOpened by remember { mutableStateOf<AssetKind?>(null) }
     val activeOpened = if (onOpenedChange != null) opened else internalOpened
@@ -63,7 +64,7 @@ fun ImportedLibraryPanel(
     var removing by remember { mutableStateOf<SavedAsset?>(null) }
 
     // Flush embedded recessed quick-shelf bar inside WorkbenchSheet (no bulky floating capsules)
-    Row(
+    if (showShelf) Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))

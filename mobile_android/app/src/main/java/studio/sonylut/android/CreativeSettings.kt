@@ -41,8 +41,8 @@ internal class PresetStore(private val directory: File) {
             val phaseB=readPhaseBProperties(p,isLegacyFile=true)
             val phaseD=readPhaseDProperties(p)
             PersonalPreset(file.nameWithoutExtension,p.getProperty("name")?:"未命名预设",SavedSession(
-                lutId=p.getProperty("lut")?.takeIf{it.isNotBlank()},input=p.getProperty("input")?.toIntOrNull()?.takeIf{it in listOf(0,1)},
-                output=p.getProperty("output")?.toIntOrNull()?.takeIf{it in listOf(0,2)},strength=number("strength",1f,0f..1f),
+                lutId=p.getProperty("lut")?.takeIf{it.isNotBlank()},input=p.getProperty("input")?.toIntOrNull()?.takeIf{it in ColorSpaces.VALID_INPUT_IDS},
+                output=p.getProperty("output")?.toIntOrNull()?.takeIf{it in ColorSpaces.VALID_OUTPUT_IDS},strength=number("strength",1f,0f..1f),
                 exposure=number("exposure",0f,-16f..16f),manualWhiteBalance=p.getProperty("manual")=="true",
                 temperature=number("temperature",5500f,2000f..10000f),tint=number("tint",0f,-100f..100f),
                 jpegQuality=p.getProperty("quality")?.toIntOrNull()?.takeIf{it in listOf(95,98,100)}?:95,
@@ -51,7 +51,8 @@ internal class PresetStore(private val directory: File) {
                 vibrance=number("vibrance",0f,-1f..1f),colorDensity=number("colorDensity",0f,0f..1f),
                 highlightRolloff=phaseB.highlightRolloff,gamutCompression=phaseB.gamutCompression,
                 highlights=phaseB.highlights,shadows=phaseB.shadows,
-                memoryHsl=phaseB.memoryHsl,masks=phaseB.masks,filmEffects=phaseD))
+                memoryHsl=phaseB.memoryHsl,masks=phaseB.masks,filmEffects=phaseD,
+                hiddenParams=decodeHiddenParams(p.getProperty("hiddenParams"))))
         }.getOrNull()
     }.sortedBy{it.name}
     @Synchronized fun save(name:String,s:SavedSession) {
@@ -62,6 +63,7 @@ internal class PresetStore(private val directory: File) {
         fields.zip(values).forEach{(k,v)->p.setProperty(k,v?.toString().orEmpty())}
         writePhaseBProperties(p,s)
         writePhaseDProperties(p,s.filmEffects)
+        if(s.hiddenParams.isNotEmpty()){p.setProperty("hiddenParams",encodeHiddenParams(s.hiddenParams))}
         val target=File(directory,"${UUID.randomUUID()}.properties");val temp=File(directory,"${target.name}.tmp")
         try {
             FileOutputStream(temp).use{p.store(it,null);it.fd.sync()}

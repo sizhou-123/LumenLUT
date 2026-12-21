@@ -59,7 +59,10 @@ fun CreativeTools(
     onSelect: (SavedAsset) -> Unit,
     onUpdate: (SavedAsset, String, String, Boolean) -> Unit,
     onImportLut: () -> Unit = {},
-    onRestoreBundled: (() -> Unit)? = null
+    onRestoreBundled: (() -> Unit)? = null,
+    onBatchImportLuts: (() -> Unit)? = null,
+    onExportPresets: (() -> Unit)? = null,
+    onImportPresets: (() -> Unit)? = null
 ) {
     var panel by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
@@ -75,7 +78,7 @@ fun CreativeTools(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         UtilityDockButton(
@@ -125,10 +128,34 @@ fun CreativeTools(
                 else FolderSlidersIcon(color = StudioPalette.Copper, sizeDp = 15)
             },
             footer = {
-                if (!isPresets) {
+                if (isPresets) {
+                    if (onImportPresets != null) {
+                        TextButton(onClick = { panel = ""; onImportPresets() }, enabled = !busy) {
+                            Text("导入 JSON", color = StudioPalette.InkSecondary, fontSize = 12.sp)
+                        }
+                    }
+                    if (onExportPresets != null) {
+                        TextButton(
+                            onClick = { panel = ""; onExportPresets() },
+                            enabled = !busy && presets.isNotEmpty()
+                        ) {
+                            Text(
+                                "导出备份",
+                                color = if (!busy && presets.isNotEmpty()) StudioPalette.Copper else StudioPalette.InkDisabled,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                } else {
                     if (onRestoreBundled != null) {
                         TextButton(onClick = { onRestoreBundled() }, enabled = !busy) {
-                            Text("恢复内置", color = StudioPalette.InkSecondary, fontSize = 12.5.sp)
+                            Text("恢复内置", color = StudioPalette.InkSecondary, fontSize = 12.sp)
+                        }
+                    }
+                    if (onBatchImportLuts != null) {
+                        TextButton(onClick = { panel = ""; onBatchImportLuts() }, enabled = !busy) {
+                            Text("批量/ZIP", color = StudioPalette.Copper, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                     PorcelainPillButton(
@@ -145,7 +172,7 @@ fun CreativeTools(
                             fontWeight = FontWeight.SemiBold
                         )
                     }
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(4.dp))
                 }
                 TextButton(onClick = { panel = "" }) {
                     Text("关闭", color = StudioPalette.InkPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
@@ -170,7 +197,7 @@ fun CreativeTools(
                 ) {
                     Text(
                         text = "保存当前 LUT 和参数",
-                        color = if (canSave && name.isNotBlank() && !busy) Color.White else StudioPalette.InkDisabled,
+                        color = if (canSave && name.isNotBlank() && !busy) StudioPalette.OnSapphire else StudioPalette.InkDisabled,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -460,10 +487,10 @@ private fun UtilityDockButton(
     val tint = if (enabled) StudioPalette.InkPrimary else StudioPalette.InkDisabled
     Row(
         modifier = modifier
-            .heightIn(min = 32.dp)
+            .heightIn(min = 27.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 5.dp),
+            .padding(horizontal = 4.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -499,10 +526,10 @@ private fun PorcelainFilterChip(
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (selected) StudioPalette.ObsidianBottom else StudioPalette.RecessedTrackSubtle)
+            .background(if (selected) StudioPalette.Copper else StudioPalette.RecessedTrackSubtle)
             .border(
                 width = 0.75.dp,
-                color = if (selected) StudioPalette.ObsidianBottom else StudioPalette.Hairline,
+                color = if (selected) StudioPalette.Copper else StudioPalette.Hairline,
                 shape = CircleShape
             )
             .clickable(onClick = onClick)
@@ -511,7 +538,7 @@ private fun PorcelainFilterChip(
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else StudioPalette.InkSecondary,
+            color = if (selected) StudioPalette.OnSapphire else StudioPalette.InkSecondary,
             fontSize = 11.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1

@@ -20,6 +20,500 @@ void main() {
 }
 """
 
+    const val CUBE_GLSL: String = """
+ivec3 axisStep(int axis) {
+    return ivec3(axis == 0 ? 1 : 0, axis == 1 ? 1 : 0, axis == 2 ? 1 : 0);
+}
+
+vec3 applyCube3D(vec3 rgb) {
+    if (uHasLut == 0 || uLutSize < 2) return clamp(rgb, 0.0, 1.0);
+    vec3 x = clamp((rgb - uLutMin) / max(uLutMax - uLutMin, vec3(1e-6)), 0.0, 1.0) * float(uLutSize - 1);
+    ivec3 low = min(ivec3(floor(x)), ivec3(uLutSize - 2));
+    vec3 frac = x - vec3(low);
+
+    int o0 = 0, o1 = 1, o2 = 2;
+    float f0 = frac.x, f1 = frac.y, f2 = frac.z;
+    if (f1 > f0) { int ti = o0; o0 = o1; o1 = ti; float tf = f0; f0 = f1; f1 = tf; }
+    if (f2 > f1) { int ti = o1; o1 = o2; o2 = ti; float tf = f1; f1 = f2; f2 = tf; }
+    if (f1 > f0) { int ti = o0; o0 = o1; o1 = ti; float tf = f0; f0 = f1; f1 = tf; }
+
+    vec3 res = texelFetch(uLutTex, low, 0).rgb;
+    vec3 prev = res;
+
+    low += axisStep(o0);
+    vec3 cur = texelFetch(uLutTex, low, 0).rgb;
+    res += f0 * (cur - prev);
+    prev = cur;
+
+    low += axisStep(o1);
+    cur = texelFetch(uLutTex, low, 0).rgb;
+    res += f1 * (cur - prev);
+    prev = cur;
+
+    low += axisStep(o2);
+    cur = texelFetch(uLutTex, low, 0).rgb;
+    res += f2 * (cur - prev);
+    return res;
+}
+"""
+
+    /**
+     * Slim single-pass video grading GLSL subset (no photo masks, guided filter textures,
+     * detail tiles, or film glow/grain) to keep mobile GPU register pressure minimal.
+     */
+    const val VIDEO_COLOR_GLSL: String = """
+const float PI = 3.14159265358979323846;
+const float INV_LN10 = 0.4342944819032518;
+
+float safeCbrt(float x) {
+    return x > 0.0 ? pow(x, 1.0 / 3.0) : 0.0;
+}
+
+float signedCbrt(float x) {
+    return x >= 0.0 ? pow(x, 1.0 / 3.0) : -pow(-x, 1.0 / 3.0);
+}
+
+float log10Safe(float x) {
+    return log(max(x, 1e-12)) * INV_LN10;
+}
+
+float wrapAngleDiff(float a, float b) {
+    float d = mod(a - b + PI, 2.0 * PI);
+    if (d < 0.0) d += 2.0 * PI;
+    return d - PI;
+}
+
+float smoothstepUnit(float edge0, float edge1, float x) {
+    if (edge1 <= edge0) return x >= edge1 ? 1.0 : 0.0;
+    float t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+float srgbToLinearScalar(float v) {
+    float x = clamp(v, 0.0, 1.0);
+    return x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4);
+}
+
+float linearToSrgbScalar(float v) {
+    float x = clamp(v, 0.0, 1.0);
+    return x <= 0.0031308 ? 12.92 * x : 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+vec3 mulRowMat(vec3 r0, vec3 r1, vec3 r2, vec3 v) {
+    return vec3(dot(r0, v), dot(r1, v), dot(r2, v));
+}
+
+vec3 xyzToSrgbLinear(vec3 xyz) {
+    return mulRowMat(
+        vec3( 3.240625477320053, -1.537207972210319, -0.498628598698248),
+        vec3(-0.968930714729319,  1.875756060885241,  0.041517523842954),
+        vec3( 0.055710120445511, -0.204021050598487,  1.056995942254388),
+        xyz
+    );
+}
+
+vec3 srgbLinearToXyz(vec3 rgb) {
+    return mulRowMat(
+        vec3(0.4124, 0.3576, 0.1805),
+        vec3(0.2126, 0.7152, 0.0722),
+        vec3(0.0193, 0.1192, 0.9505),
+        rgb
+    );
+}
+
+vec3 xyzToSlog3Rgb(vec3 xyz) {
+    return mulRowMat(
+        vec3( 1.8467789693, -0.525986123, -0.210545211),
+        vec3(-0.4441532629,  1.2594429028, 0.1493999729),
+        vec3( 0.0408554212,  0.0156408893, 0.8682072487),
+        xyz
+    );
+}
+
+vec3 slog3RgbToXyz(vec3 rgb) {
+    return mulRowMat(
+        vec3( 0.599083920758,  0.248925516115,  0.102446490179),
+        vec3( 0.215075820116,  0.885068501744, -0.10014432186),
+        vec3(-0.032065849545, -0.027658390679,  1.14878199098),
+        rgb
+    );
+}
+
+vec3 xyzToRec709Linear(vec3 xyz) {
+    return mulRowMat(
+        vec3( 3.2409699419045226, -1.537383177570094, -0.49861076029300344),
+        vec3(-0.9692436362808798,  1.8759675015077206, 0.04155505740717563),
+        vec3( 0.05563007969699364, -0.20397695888897655, 1.0569715142428786),
+        xyz
+    );
+}
+
+vec3 rec709LinearToXyz(vec3 rgb) {
+    return mulRowMat(
+        vec3(0.41239079926595934, 0.35758433938387796, 0.1804807884018343),
+        vec3(0.2126390058715103,  0.7151686787677559,  0.07219231536073371),
+        vec3(0.019330818715591825, 0.11919477979462595, 0.9505321522496606),
+        rgb
+    );
+}
+
+vec3 xyzToRec2020Rgb(vec3 xyz) {
+    return mulRowMat(
+        vec3( 1.716651187971268, -0.355670783776392, -0.253366281373660),
+        vec3(-0.666684351832489,  1.616481236634939,  0.015768545813911),
+        vec3( 0.017639857445311, -0.042770613257809,  0.942103121235474),
+        xyz
+    );
+}
+
+vec3 rec2020RgbToXyz(vec3 rgb) {
+    return mulRowMat(
+        vec3(0.636958048301291, 0.144616903586208, 0.168880975164172),
+        vec3(0.262700212011267, 0.677998071518871, 0.059301716469862),
+        vec3(0.0,               0.028072693049087, 1.060985057710791),
+        rgb
+    );
+}
+
+vec3 xyzToCanonCinemaRgb(vec3 xyz) {
+    return mulRowMat(
+        vec3( 1.489818274932184, -0.260895902183742, -0.142426521777401),
+        vec3(-0.458166574469273,  1.261627783050228,  0.159623631629965),
+        vec3(-0.070349667722502,  0.221557667225638,  0.776181603627104),
+        xyz
+    );
+}
+
+vec3 canonCinemaRgbToXyz(vec3 rgb) {
+    return mulRowMat(
+        vec3( 0.716049646551520,  0.129683477875740,  0.104722802624412),
+        vec3( 0.261261357525555,  0.869642145754960, -0.130903503280514),
+        vec3(-0.009676346575021, -0.236481636126349,  1.335215733461248),
+        rgb
+    );
+}
+
+vec3 xyzToVGamutRgb(vec3 xyz) {
+    return mulRowMat(
+        vec3( 1.589011773872393, -0.313204484460220, -0.180964851528006),
+        vec3(-0.534052910449158,  1.396011433350184,  0.102457671016582),
+        vec3( 0.011179448842978,  0.003194128240851,  0.905535356281219),
+        xyz
+    );
+}
+
+vec3 vGamutRgbToXyz(vec3 rgb) {
+    return mulRowMat(
+        vec3( 0.679644469878474,  0.152211412439755,  0.118600044733443),
+        vec3( 0.260685550090374,  0.774894463329659, -0.035580013420033),
+        vec3(-0.009310198217513, -0.004612467043629,  1.102980416021021),
+        rgb
+    );
+}
+
+vec3 xyzToWorkingRgb(vec3 xyz, int space) {
+    if (space == 1) return xyzToSlog3Rgb(xyz);
+    if (space == 2) return xyzToRec709Linear(xyz);
+    if (space == 3 || space == 4) return xyzToCanonCinemaRgb(xyz);
+    if (space == 5 || space == 6 || space == 7 || space == 9) return xyzToRec2020Rgb(xyz);
+    if (space == 8) return xyzToVGamutRgb(xyz);
+    return xyzToSrgbLinear(xyz);
+}
+
+vec3 workingRgbToXyz(vec3 rgb, int space) {
+    if (space == 1) return slog3RgbToXyz(rgb);
+    if (space == 2) return rec709LinearToXyz(rgb);
+    if (space == 3 || space == 4) return canonCinemaRgbToXyz(rgb);
+    if (space == 5 || space == 6 || space == 7 || space == 9) return rec2020RgbToXyz(rgb);
+    if (space == 8) return vGamutRgbToXyz(rgb);
+    return srgbLinearToXyz(rgb);
+}
+
+float encodeChannelSpace(float v, int space) {
+    if (space == 1) {
+        return v >= 0.01125
+            ? (420.0 + log10Safe((v + 0.01) / 0.19) * 261.5) / 1023.0
+            : (v * (171.2102946929 - 95.0) / 0.01125 + 95.0) / 1023.0;
+    }
+    if (space == 2) return pow(max(v, 0.0), 1.0 / 2.4);
+    if (space == 3) {
+        float x = v / 0.9;
+        return x < 0.0
+            ? -(0.24136077 * log10Safe(-x * 87.09937546 + 1.0) - 0.092864125)
+            : 0.24136077 * log10Safe(x * 87.09937546 + 1.0) + 0.092864125;
+    }
+    if (space == 4) {
+        float x = v / 0.9;
+        if (x < -0.014) return -0.36726845 * log10Safe(-x * 14.98325 + 1.0) + 0.12783901;
+        if (x <= 0.014) return 1.9754798 * x + 0.12512219;
+        return 0.36726845 * log10Safe(x * 14.98325 + 1.0) + 0.12240537;
+    }
+    if (space == 5) {
+        return v < 0.328
+            ? 0.635386119257087 * signedCbrt(v + 0.0075)
+            : 0.1466275659824047 * log(max(v, 1e-12)) + 0.6050830889540567;
+    }
+    if (space == 6) {
+        return v < 0.00089
+            ? 8.735631 * v + 0.092864
+            : 0.344676 * log10Safe(0.555556 * v + 0.009468) + 0.790453;
+    }
+    if (space == 7) {
+        return v < 0.000889
+            ? 8.799461 * v + 0.092864
+            : 0.245281 * log10Safe(5.555556 * v + 0.064829) + 0.384316;
+    }
+    if (space == 8) {
+        return v < 0.01
+            ? 5.6 * v + 0.125
+            : 0.241514 * log10Safe(v + 0.00873) + 0.598206;
+    }
+    if (space == 9) {
+        const float R_0 = -0.05641088;
+        const float R_t = 0.01;
+        const float sigma = 47.28711236;
+        const float beta = 0.00964052;
+        const float gamma = 0.08550479;
+        const float delta = 0.69336945;
+        if (v >= R_t) return gamma * log2(max(v + beta, 1e-12)) + delta;
+        if (v >= R_0) { float d = v - R_0; return sigma * d * d; }
+        return 0.0;
+    }
+    return v <= 0.0031308 ? 12.92 * v : 1.055 * pow(max(v, 0.0), 1.0 / 2.4) - 0.055;
+}
+
+float decodeChannelSpace(float v, int space) {
+    if (space == 1) {
+        return v >= 171.2102946929 / 1023.0
+            ? pow(10.0, (v * 1023.0 - 420.0) / 261.5) * 0.19 - 0.01
+            : (v * 1023.0 - 95.0) * 0.01125 / (171.2102946929 - 95.0);
+    }
+    if (space == 2) return pow(max(v, 0.0), 2.4);
+    if (space == 3) {
+        float x = v < 0.092864125
+            ? -(pow(10.0, (0.092864125 - v) / 0.24136077) - 1.0) / 87.09937546
+            : (pow(10.0, (v - 0.092864125) / 0.24136077) - 1.0) / 87.09937546;
+        return x * 0.9;
+    }
+    if (space == 4) {
+        float x;
+        if (v < 0.097465473) x = -(pow(10.0, (0.12783901 - v) / 0.36726845) - 1.0) / 14.98325;
+        else if (v <= 0.15277891) x = (v - 0.12512219) / 1.9754798;
+        else x = (pow(10.0, (v - 0.12240537) / 0.36726845) - 1.0) / 14.98325;
+        return x * 0.9;
+    }
+    if (space == 5) {
+        if (v < 0.4418377321603128) {
+            float t = v / 0.635386119257087;
+            return t * t * t - 0.0075;
+        }
+        return exp((v - 0.6050830889540567) / 0.1466275659824047);
+    }
+    if (space == 6) {
+        return v < 0.100537775223865
+            ? (v - 0.092864) / 8.735631
+            : (pow(10.0, (v - 0.790453) / 0.344676) - 0.009468) / 0.555556;
+    }
+    if (space == 7) {
+        return v < 0.100686685370811
+            ? (v - 0.092864) / 8.799461
+            : (pow(10.0, (v - 0.384316) / 0.245281) - 0.064829) / 5.555556;
+    }
+    if (space == 8) {
+        return v < 0.181
+            ? (v - 0.125) / 5.6
+            : pow(10.0, (v - 0.598206) / 0.241514) - 0.00873;
+    }
+    if (space == 9) {
+        const float R_0 = -0.05641088;
+        const float R_t = 0.01;
+        const float sigma = 47.28711236;
+        const float beta = 0.00964052;
+        const float gamma = 0.08550479;
+        const float delta = 0.69336945;
+        const float P_t = sigma * (R_t - R_0) * (R_t - R_0);
+        if (v >= P_t) return pow(2.0, (v - delta) / gamma) - beta;
+        if (v >= 0.0) return sqrt(v / sigma) + R_0;
+        return R_0;
+    }
+    return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
+}
+
+vec3 encodeSpace(vec3 xyz, int space) {
+    vec3 rgb = xyzToWorkingRgb(xyz, space);
+    return vec3(
+        encodeChannelSpace(rgb.r, space),
+        encodeChannelSpace(rgb.g, space),
+        encodeChannelSpace(rgb.b, space)
+    );
+}
+
+vec3 decodeSpace(vec3 rgb, int space) {
+    vec3 lin = vec3(
+        decodeChannelSpace(rgb.r, space),
+        decodeChannelSpace(rgb.g, space),
+        decodeChannelSpace(rgb.b, space)
+    );
+    return workingRgbToXyz(lin, space);
+}
+""" + CUBE_GLSL + """
+vec3 compressGamutLinear(vec3 xyz, int space, float strength) {
+    if (strength <= 1e-6) return xyz;
+    vec3 rgb = xyzToWorkingRgb(xyz, space);
+    float ach = max(rgb.r, max(rgb.g, rgb.b));
+    if (ach <= 1e-9) return vec3(0.0);
+    float threshold = 1.0 - 0.08 * strength;
+    float span = 1.0 - threshold;
+    bool changed = false;
+    for (int c = 0; c < 3; ++c) {
+        float dist = (ach - rgb[c]) / ach;
+        if (dist > threshold) {
+            float excess = (dist - threshold) / span;
+            float compressed = threshold + span * (excess / (1.0 + excess));
+            rgb[c] = ach * (1.0 - compressed);
+            changed = true;
+        }
+    }
+    if (!changed) return xyz;
+    return workingRgbToXyz(rgb, space);
+}
+
+vec3 applyHighlightRolloff(vec3 lin, float strength) {
+    if (strength <= 1e-6) return clamp(lin, 0.0, 1.0);
+    float t = min(1.0, 4.0 * strength);
+    float head = 0.28 * strength + 0.12 * t * (2.0 - t);
+    float knee = 1.0 - head;
+    float peak = max(0.0, max(lin.r, max(lin.g, lin.b)));
+    if (peak > knee) {
+        float luma = max(0.0, 0.2126 * lin.r + 0.7152 * lin.g + 0.0722 * lin.b);
+        float over = (peak - knee) / ((peak - knee) + head);
+        float desat = clamp(0.55 * strength * over, 0.0, 0.75);
+        lin = mix(lin, vec3(luma), desat);
+    }
+    vec3 outLin;
+    for (int c = 0; c < 3; ++c) {
+        float x = max(0.0, lin[c]);
+        if (x <= knee) outLin[c] = x;
+        else {
+            float d = x - knee;
+            outLin[c] = clamp(knee + head * (d / (d + head)), 0.0, 1.0);
+        }
+    }
+    return outLin;
+}
+
+vec3 srgbToOklab(vec3 rgb) {
+    float lr = srgbToLinearScalar(rgb.r);
+    float lg = srgbToLinearScalar(rgb.g);
+    float lb = srgbToLinearScalar(rgb.b);
+    float l_ = safeCbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb);
+    float m_ = safeCbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb);
+    float s_ = safeCbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb);
+    return vec3(
+        clamp(0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_, 0.0, 1.0),
+        1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+        0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086758033 * s_
+    );
+}
+
+vec3 linearAtChroma(float L, vec3 d, float t) {
+    vec3 v = vec3(L) + t * d;
+    return mulRowMat(
+        vec3(4.0767416621, -3.3077115913, 0.2309699292),
+        vec3(-1.2684380046, 2.6097574011, -0.3413193965),
+        vec3(-0.0041960863, -0.7034186147, 1.7076147010), v * v * v);
+}
+
+float gamutMargin(vec3 c, float relief) {
+    return min(min(c.r + relief * c.g, min(c.g, c.b)), 1.0 - max(c.r, max(c.g, c.b)));
+}
+
+vec3 oklabToSrgbGamutSafe(float lightness, float a, float b) {
+    float L = clamp(lightness, 0.0, 1.0);
+    if (L == 0.0 || L == 1.0) return vec3(L);
+    vec3 d = vec3(0.3963377774 * a + 0.2158037573 * b, -0.1055613458 * a - 0.0638541728 * b,
+                  -0.0894841775 * a - 1.2914855480 * b);
+    vec3 rgb = linearAtChroma(L, d, 1.0);
+    if (gamutMargin(rgb, 0.0) < -1e-7) {
+        float relief = b < 0.0 ? 0.10 * smoothstep(-0.120, -0.104, a / -b) : 0.0;
+        if (gamutMargin(rgb, relief) < 0.0) {
+            float lo = 0.0, hi = 1.0;
+            vec3 inside = vec3(L * L * L), outside = rgb;
+            for (int i = 0; i < 10; ++i) {
+                float mid = 0.5 * (lo + hi);
+                vec3 candidate = linearAtChroma(L, d, mid);
+                if (gamutMargin(candidate, relief) >= 0.0) { lo = mid; inside = candidate; }
+                else { hi = mid; outside = candidate; }
+            }
+            float fraction = 1.0;
+            for (int c = 0; c < 3; ++c) {
+                float x = inside[c] + (c == 0 ? relief * inside.g : 0.0);
+                float y = outside[c] + (c == 0 ? relief * outside.g : 0.0);
+                if (y < 0.0) fraction = min(fraction, x / (x - y));
+                if (outside[c] > 1.0) fraction = min(fraction, (1.0 - inside[c]) / (outside[c] - inside[c]));
+            }
+            rgb = linearAtChroma(L, d, lo + (hi - lo) * fraction);
+        }
+    }
+    return vec3(linearToSrgbScalar(rgb.r), linearToSrgbScalar(rgb.g), linearToSrgbScalar(rgb.b));
+}
+
+vec3 applyLocalHighlightsShadows(vec3 srgb, float baseLuma, float highlights, float shadows) {
+    if (abs(highlights) <= 1e-6 && abs(shadows) <= 1e-6) return srgb;
+    vec3 lab = srgbToOklab(srgb);
+    float lRef = clamp(baseLuma, 0.0, 1.0);
+    float hiWeight = pow(smoothstepUnit(0.42, 0.95, lRef), 1.2);
+    float shWeight = pow(1.0 - smoothstepUnit(0.04, 0.56, lRef), 1.2);
+    float deltaL = highlights * 0.24 * hiWeight * (1.0 - lab.x * 0.35) +
+                   shadows * 0.28 * shWeight * (1.0 - lab.x * 0.50);
+    float newL = clamp(lab.x + deltaL, 0.0, 1.0);
+    float chromaScale = clamp(1.0 + 0.12 * deltaL, 0.75, 1.25);
+    return oklabToSrgbGamutSafe(newL, lab.y * chromaScale, lab.z * chromaScale);
+}
+
+vec3 adjustToneV2(vec3 rgb, float contrast, float saturation, float vibrance, float colorDensity) {
+    if (contrast == 1.0 && saturation == 1.0 && vibrance == 0.0 && colorDensity == 0.0) return rgb;
+    if (contrast > 1.0) {
+        float k = (contrast - 1.0) * 9.6;
+        if (k > 1e-6) {
+            float s0 = 1.0 / (1.0 + exp(0.5 * k));
+            float span = 1.0 - 2.0 * s0;
+            vec3 x = clamp(rgb, 0.0, 1.0);
+            vec3 sx = 1.0 / (1.0 + exp(-k * (x - 0.5)));
+            rgb = clamp((sx - s0) / span, 0.0, 1.0);
+        }
+    } else if (contrast < 1.0) {
+        float a = (1.0 - contrast) * 0.14;
+        vec3 x = clamp(rgb, 0.0, 1.0);
+        rgb = clamp(x + a * sin((2.0 * PI) * x), 0.0, 1.0);
+    }
+    if (saturation == 1.0 && vibrance == 0.0 && colorDensity == 0.0) return rgb;
+    vec3 lab = srgbToOklab(rgb);
+    float L = lab.x, a = lab.y, b = lab.z;
+    if (saturation == 0.0) {
+        float mono = linearToSrgbScalar(L * L * L);
+        return vec3(mono);
+    }
+    float chroma = length(vec2(a, b));
+    if (chroma > 1e-8) {
+        float vibScale = 1.0;
+        if (vibrance != 0.0) {
+            float lowChromaWeight = 1.0 - clamp(chroma / 0.32, 0.0, 1.0);
+            float skinProtect = 1.0;
+            if (vibrance > 0.0) {
+                float dHue = wrapAngleDiff(atan(b, a), 0.85);
+                skinProtect = 1.0 - 0.65 * exp(-(dHue * dHue) / (2.0 * 0.35 * 0.35));
+            }
+            vibScale = 1.0 + vibrance * (0.35 + 0.65 * lowChromaWeight) * skinProtect;
+        }
+        float chromaScale = max(0.0, saturation * vibScale);
+        a *= chromaScale;
+        b *= chromaScale;
+    }
+    return oklabToSrgbGamutSafe(L, a, b);
+}
+"""
+
     private const val HDR_CODEC_GLSL: String = """
 vec3 encodeGlowHdr(vec3 c, int hdrEncode) {
     vec3 safe = max(c, vec3(0.0));
@@ -59,7 +553,7 @@ uniform int uHasMaskGuide;
 uniform float uMaskLowCut[6];
 uniform float uMaskHighCut[6];
 
-uniform int uInputSpace;   // 0=sRGB, 1=S-Log3
+uniform int uInputSpace;   // 0=sRGB, 1=S-Log3, 3=C-Log2, 4=C-Log3, 5=N-Log, 6=F-Log, 7=F-Log2, 8=V-Log, 9=Apple Log
 uniform int uOutputSpace;  // 0=sRGB, 2=Gamma2.4
 uniform int uPipelineVersion; // 1 or 2
 
@@ -182,93 +676,223 @@ vec3 rec709LinearToXyz(vec3 rgb) {
     );
 }
 
-vec3 encodeSpace(vec3 xyz, int space) {
+vec3 xyzToRec2020Rgb(vec3 xyz) {
+    return mulRowMat(
+        vec3( 1.716651187971268, -0.355670783776392, -0.253366281373660),
+        vec3(-0.666684351832489,  1.616481236634939,  0.015768545813911),
+        vec3( 0.017639857445311, -0.042770613257809,  0.942103121235474),
+        xyz
+    );
+}
+
+vec3 rec2020RgbToXyz(vec3 rgb) {
+    return mulRowMat(
+        vec3(0.636958048301291, 0.144616903586208, 0.168880975164172),
+        vec3(0.262700212011267, 0.677998071518871, 0.059301716469862),
+        vec3(0.0,               0.028072693049087, 1.060985057710791),
+        rgb
+    );
+}
+
+vec3 xyzToCanonCinemaRgb(vec3 xyz) {
+    return mulRowMat(
+        vec3( 1.489818274932184, -0.260895902183742, -0.142426521777401),
+        vec3(-0.458166574469273,  1.261627783050228,  0.159623631629965),
+        vec3(-0.070349667722502,  0.221557667225638,  0.776181603627104),
+        xyz
+    );
+}
+
+vec3 canonCinemaRgbToXyz(vec3 rgb) {
+    return mulRowMat(
+        vec3( 0.716049646551520,  0.129683477875740,  0.104722802624412),
+        vec3( 0.261261357525555,  0.869642145754960, -0.130903503280514),
+        vec3(-0.009676346575021, -0.236481636126349,  1.335215733461248),
+        rgb
+    );
+}
+
+vec3 xyzToVGamutRgb(vec3 xyz) {
+    return mulRowMat(
+        vec3( 1.589011773872393, -0.313204484460220, -0.180964851528006),
+        vec3(-0.534052910449158,  1.396011433350184,  0.102457671016582),
+        vec3( 0.011179448842978,  0.003194128240851,  0.905535356281219),
+        xyz
+    );
+}
+
+vec3 vGamutRgbToXyz(vec3 rgb) {
+    return mulRowMat(
+        vec3( 0.679644469878474,  0.152211412439755,  0.118600044733443),
+        vec3( 0.260685550090374,  0.774894463329659, -0.035580013420033),
+        vec3(-0.009310198217513, -0.004612467043629,  1.102980416021021),
+        rgb
+    );
+}
+
+float signedCbrt(float x) {
+    return x >= 0.0 ? pow(x, 1.0 / 3.0) : -pow(-x, 1.0 / 3.0);
+}
+
+float log10Safe(float x) {
+    return log(max(x, 1e-12)) * INV_LN10;
+}
+
+vec3 xyzToWorkingRgb(vec3 xyz, int space) {
+    if (space == 1) return xyzToSlog3Rgb(xyz);
+    if (space == 2) return xyzToRec709Linear(xyz);
+    if (space == 3 || space == 4) return xyzToCanonCinemaRgb(xyz);
+    if (space == 5 || space == 6 || space == 7 || space == 9) return xyzToRec2020Rgb(xyz);
+    if (space == 8) return xyzToVGamutRgb(xyz);
+    return xyzToSrgbLinear(xyz);
+}
+
+vec3 workingRgbToXyz(vec3 rgb, int space) {
+    if (space == 1) return slog3RgbToXyz(rgb);
+    if (space == 2) return rec709LinearToXyz(rgb);
+    if (space == 3 || space == 4) return canonCinemaRgbToXyz(rgb);
+    if (space == 5 || space == 6 || space == 7 || space == 9) return rec2020RgbToXyz(rgb);
+    if (space == 8) return vGamutRgbToXyz(rgb);
+    return srgbLinearToXyz(rgb);
+}
+
+float encodeChannelSpace(float v, int space) {
     if (space == 1) {
-        vec3 rgb = xyzToSlog3Rgb(xyz);
-        vec3 outRgb;
-        outRgb.r = rgb.r >= 0.01125 ? (420.0 + log((rgb.r + 0.01) / 0.19) * INV_LN10 * 261.5) / 1023.0 : (rgb.r * (171.2102946929 - 95.0) / 0.01125 + 95.0) / 1023.0;
-        outRgb.g = rgb.g >= 0.01125 ? (420.0 + log((rgb.g + 0.01) / 0.19) * INV_LN10 * 261.5) / 1023.0 : (rgb.g * (171.2102946929 - 95.0) / 0.01125 + 95.0) / 1023.0;
-        outRgb.b = rgb.b >= 0.01125 ? (420.0 + log((rgb.b + 0.01) / 0.19) * INV_LN10 * 261.5) / 1023.0 : (rgb.b * (171.2102946929 - 95.0) / 0.01125 + 95.0) / 1023.0;
-        return outRgb;
+        return v >= 0.01125
+            ? (420.0 + log10Safe((v + 0.01) / 0.19) * 261.5) / 1023.0
+            : (v * (171.2102946929 - 95.0) / 0.01125 + 95.0) / 1023.0;
     }
     if (space == 2) {
-        vec3 rgb = xyzToRec709Linear(xyz);
-        return vec3(
-            pow(max(rgb.r, 0.0), 1.0 / 2.4),
-            pow(max(rgb.g, 0.0), 1.0 / 2.4),
-            pow(max(rgb.b, 0.0), 1.0 / 2.4)
-        );
+        return pow(max(v, 0.0), 1.0 / 2.4);
     }
-    vec3 rgb = xyzToSrgbLinear(xyz);
+    if (space == 3) {
+        float x = v / 0.9;
+        return x < 0.0
+            ? -(0.24136077 * log10Safe(-x * 87.09937546 + 1.0) - 0.092864125)
+            : 0.24136077 * log10Safe(x * 87.09937546 + 1.0) + 0.092864125;
+    }
+    if (space == 4) {
+        float x = v / 0.9;
+        if (x < -0.014) return -0.36726845 * log10Safe(-x * 14.98325 + 1.0) + 0.12783901;
+        if (x <= 0.014) return 1.9754798 * x + 0.12512219;
+        return 0.36726845 * log10Safe(x * 14.98325 + 1.0) + 0.12240537;
+    }
+    if (space == 5) {
+        return v < 0.328
+            ? 0.635386119257087 * signedCbrt(v + 0.0075)
+            : 0.1466275659824047 * log(max(v, 1e-12)) + 0.6050830889540567;
+    }
+    if (space == 6) {
+        return v < 0.00089
+            ? 8.735631 * v + 0.092864
+            : 0.344676 * log10Safe(0.555556 * v + 0.009468) + 0.790453;
+    }
+    if (space == 7) {
+        return v < 0.000889
+            ? 8.799461 * v + 0.092864
+            : 0.245281 * log10Safe(5.555556 * v + 0.064829) + 0.384316;
+    }
+    if (space == 8) {
+        return v < 0.01
+            ? 5.6 * v + 0.125
+            : 0.241514 * log10Safe(v + 0.00873) + 0.598206;
+    }
+    if (space == 9) {
+        const float R_0 = -0.05641088;
+        const float R_t = 0.01;
+        const float sigma = 47.28711236;
+        const float beta = 0.00964052;
+        const float gamma = 0.08550479;
+        const float delta = 0.69336945;
+        if (v >= R_t) return gamma * log2(max(v + beta, 1e-12)) + delta;
+        if (v >= R_0) { float d = v - R_0; return sigma * d * d; }
+        return 0.0;
+    }
+    return v <= 0.0031308 ? 12.92 * v : 1.055 * pow(max(v, 0.0), 1.0 / 2.4) - 0.055;
+}
+
+float decodeChannelSpace(float v, int space) {
+    if (space == 1) {
+        return v >= 171.2102946929 / 1023.0
+            ? pow(10.0, (v * 1023.0 - 420.0) / 261.5) * 0.19 - 0.01
+            : (v * 1023.0 - 95.0) * 0.01125 / (171.2102946929 - 95.0);
+    }
+    if (space == 2) {
+        return pow(max(v, 0.0), 2.4);
+    }
+    if (space == 3) {
+        float x = v < 0.092864125
+            ? -(pow(10.0, (0.092864125 - v) / 0.24136077) - 1.0) / 87.09937546
+            : (pow(10.0, (v - 0.092864125) / 0.24136077) - 1.0) / 87.09937546;
+        return x * 0.9;
+    }
+    if (space == 4) {
+        float x;
+        if (v < 0.097465473) x = -(pow(10.0, (0.12783901 - v) / 0.36726845) - 1.0) / 14.98325;
+        else if (v <= 0.15277891) x = (v - 0.12512219) / 1.9754798;
+        else x = (pow(10.0, (v - 0.12240537) / 0.36726845) - 1.0) / 14.98325;
+        return x * 0.9;
+    }
+    if (space == 5) {
+        if (v < 0.4418377321603128) {
+            float t = v / 0.635386119257087;
+            return t * t * t - 0.0075;
+        }
+        return exp((v - 0.6050830889540567) / 0.1466275659824047);
+    }
+    if (space == 6) {
+        return v < 0.100537775223865
+            ? (v - 0.092864) / 8.735631
+            : (pow(10.0, (v - 0.790453) / 0.344676) - 0.009468) / 0.555556;
+    }
+    if (space == 7) {
+        return v < 0.100686685370811
+            ? (v - 0.092864) / 8.799461
+            : (pow(10.0, (v - 0.384316) / 0.245281) - 0.064829) / 5.555556;
+    }
+    if (space == 8) {
+        return v < 0.181
+            ? (v - 0.125) / 5.6
+            : pow(10.0, (v - 0.598206) / 0.241514) - 0.00873;
+    }
+    if (space == 9) {
+        const float R_0 = -0.05641088;
+        const float R_t = 0.01;
+        const float sigma = 47.28711236;
+        const float beta = 0.00964052;
+        const float gamma = 0.08550479;
+        const float delta = 0.69336945;
+        const float P_t = sigma * (R_t - R_0) * (R_t - R_0);
+        if (v >= P_t) return pow(2.0, (v - delta) / gamma) - beta;
+        if (v >= 0.0) return sqrt(v / sigma) + R_0;
+        return R_0;
+    }
+    return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
+}
+
+vec3 encodeSpace(vec3 xyz, int space) {
+    vec3 rgb = xyzToWorkingRgb(xyz, space);
     return vec3(
-        rgb.r <= 0.0031308 ? 12.92 * rgb.r : 1.055 * pow(max(rgb.r, 0.0), 1.0 / 2.4) - 0.055,
-        rgb.g <= 0.0031308 ? 12.92 * rgb.g : 1.055 * pow(max(rgb.g, 0.0), 1.0 / 2.4) - 0.055,
-        rgb.b <= 0.0031308 ? 12.92 * rgb.b : 1.055 * pow(max(rgb.b, 0.0), 1.0 / 2.4) - 0.055
+        encodeChannelSpace(rgb.r, space),
+        encodeChannelSpace(rgb.g, space),
+        encodeChannelSpace(rgb.b, space)
     );
 }
 
 vec3 decodeSpace(vec3 rgb, int space) {
-    if (space == 1) {
-        vec3 lin;
-        lin.r = rgb.r >= 171.2102946929 / 1023.0 ? pow(10.0, (rgb.r * 1023.0 - 420.0) / 261.5) * 0.19 - 0.01 : (rgb.r * 1023.0 - 95.0) * 0.01125 / (171.2102946929 - 95.0);
-        lin.g = rgb.g >= 171.2102946929 / 1023.0 ? pow(10.0, (rgb.g * 1023.0 - 420.0) / 261.5) * 0.19 - 0.01 : (rgb.g * 1023.0 - 95.0) * 0.01125 / (171.2102946929 - 95.0);
-        lin.b = rgb.b >= 171.2102946929 / 1023.0 ? pow(10.0, (rgb.b * 1023.0 - 420.0) / 261.5) * 0.19 - 0.01 : (rgb.b * 1023.0 - 95.0) * 0.01125 / (171.2102946929 - 95.0);
-        return slog3RgbToXyz(lin);
-    }
-    if (space == 2) {
-        vec3 lin = vec3(
-            pow(max(rgb.r, 0.0), 2.4),
-            pow(max(rgb.g, 0.0), 2.4),
-            pow(max(rgb.b, 0.0), 2.4)
-        );
-        return rec709LinearToXyz(lin);
-    }
     vec3 lin = vec3(
-        rgb.r <= 0.04045 ? rgb.r / 12.92 : pow((rgb.r + 0.055) / 1.055, 2.4),
-        rgb.g <= 0.04045 ? rgb.g / 12.92 : pow((rgb.g + 0.055) / 1.055, 2.4),
-        rgb.b <= 0.04045 ? rgb.b / 12.92 : pow((rgb.b + 0.055) / 1.055, 2.4)
+        decodeChannelSpace(rgb.r, space),
+        decodeChannelSpace(rgb.g, space),
+        decodeChannelSpace(rgb.b, space)
     );
-    return srgbLinearToXyz(lin);
+    return workingRgbToXyz(lin, space);
 }
 
-ivec3 axisStep(int axis) {
-    return ivec3(axis == 0 ? 1 : 0, axis == 1 ? 1 : 0, axis == 2 ? 1 : 0);
-}
-
-vec3 applyCube3D(vec3 rgb) {
-    if (uHasLut == 0 || uLutSize < 2) return clamp(rgb, 0.0, 1.0);
-    vec3 x = clamp((rgb - uLutMin) / max(uLutMax - uLutMin, vec3(1e-6)), 0.0, 1.0) * float(uLutSize - 1);
-    ivec3 low = min(ivec3(floor(x)), ivec3(uLutSize - 2));
-    vec3 frac = x - vec3(low);
-
-    int o0 = 0, o1 = 1, o2 = 2;
-    float f0 = frac.x, f1 = frac.y, f2 = frac.z;
-    if (f1 > f0) { int ti = o0; o0 = o1; o1 = ti; float tf = f0; f0 = f1; f1 = tf; }
-    if (f2 > f1) { int ti = o1; o1 = o2; o2 = ti; float tf = f1; f1 = f2; f2 = tf; }
-    if (f1 > f0) { int ti = o0; o0 = o1; o1 = ti; float tf = f0; f0 = f1; f1 = tf; }
-
-    vec3 res = texelFetch(uLutTex, low, 0).rgb;
-    vec3 prev = res;
-
-    low += axisStep(o0);
-    vec3 cur = texelFetch(uLutTex, low, 0).rgb;
-    res += f0 * (cur - prev);
-    prev = cur;
-
-    low += axisStep(o1);
-    cur = texelFetch(uLutTex, low, 0).rgb;
-    res += f1 * (cur - prev);
-    prev = cur;
-
-    low += axisStep(o2);
-    cur = texelFetch(uLutTex, low, 0).rgb;
-    res += f2 * (cur - prev);
-    return res;
-}
+""" + CUBE_GLSL + """
 
 vec3 compressGamutLinear(vec3 xyz, int space, float strength) {
     if (strength <= 1e-6) return xyz;
-    vec3 rgb = (space == 1) ? xyzToSlog3Rgb(xyz) : xyzToSrgbLinear(xyz);
+    vec3 rgb = xyzToWorkingRgb(xyz, space);
     float ach = max(rgb.r, max(rgb.g, rgb.b));
     if (ach <= 1e-9) return vec3(0.0);
     float threshold = 1.0 - 0.08 * strength;
@@ -284,7 +908,7 @@ vec3 compressGamutLinear(vec3 xyz, int space, float strength) {
         }
     }
     if (!changed) return xyz;
-    return (space == 1) ? slog3RgbToXyz(rgb) : srgbLinearToXyz(rgb);
+    return workingRgbToXyz(rgb, space);
 }
 
 vec3 applyHighlightRolloff(vec3 lin, float strength) {
@@ -605,7 +1229,7 @@ vec3 evalV2ColorAt(vec2 imgUv, bool allowDetailTile, bool trackOverlay, out floa
         if (uOutputSpace != 0) look = encodeSpace(decodeSpace(look, uOutputSpace), 0);
         pixel = mix(base, clamp(look, 0.0, 1.0), uStrength);
     } else {
-        vec3 look = applyCube3D(encodeSpace(expXyz, 1));
+        vec3 look = applyCube3D(encodeSpace(expXyz, uInputSpace));
         if (uHighlightRolloff > 0.0) {
             vec3 lookLin = (uOutputSpace != 0)
                 ? xyzToSrgbLinear(decodeSpace(look, uOutputSpace))

@@ -52,10 +52,44 @@ class LocalFilesTest {
         }
         try {
             assertThrows(IllegalArgumentException::class.java) {
-                LocalFiles(folder).importPhoto("photo.png", source) { false }
+                LocalFiles(folder).importPhoto("photo.txt", source) { false }
             }
             assertTrue(closed)
             assertEquals(0, folder.listFiles()!!.size)
+        } finally { folder.deleteRecursively() }
+    }
+    @Test fun detectsMultiBrandRawAndPhoneFormatsIncludingExtensionless() {
+        val folder = Files.createTempDirectory("lut-multibrand").toFile()
+        try {
+            val files = LocalFiles(folder)
+            val cr3 = ByteArray(32).apply {
+                "ftyp".toByteArray().copyInto(this, 4)
+                "crx ".toByteArray().copyInto(this, 8)
+            }
+            val raf = "FUJIFILMCCD-RAW 0201".toByteArray()
+            val dng = byteArrayOf(0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00)
+            val orf = "IIRO\u0008\u0000\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
+            val rw2 = byteArrayOf(0x49, 0x49, 0x55, 0x00, 0x08, 0x00, 0x00, 0x00)
+            val heic = ByteArray(32).apply {
+                "ftyp".toByteArray().copyInto(this, 4)
+                "heic".toByteArray().copyInto(this, 8)
+            }
+            val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0)
+            val webp = "RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray(Charsets.ISO_8859_1)
+            val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+
+            assertEquals("cr3", files.importPhoto("canon.CR3", ByteArrayInputStream(cr3)) { false }.extension)
+            assertEquals("raf", files.importPhoto("fuji.RAF", ByteArrayInputStream(raf)) { false }.extension)
+            assertEquals("dng", files.importPhoto("iphone.DNG", ByteArrayInputStream(dng)) { false }.extension)
+            assertEquals("orf", files.importPhoto("om.ORF", ByteArrayInputStream(orf)) { false }.extension)
+            assertEquals("rw2", files.importPhoto("lumix.RW2", ByteArrayInputStream(rw2)) { false }.extension)
+            assertEquals("heic", files.importPhoto("phone.HEIC", ByteArrayInputStream(heic)) { false }.extension)
+            assertEquals("png", files.importPhoto("shot.png", ByteArrayInputStream(png)) { false }.extension)
+            assertEquals("webp", files.importPhoto("shot.webp", ByteArrayInputStream(webp)) { false }.extension)
+            assertEquals("jpg", files.importPhoto("IMG_1001", ByteArrayInputStream(jpg)) { false }.extension)
+            assertEquals("cr3", files.importPhoto("IMG_1002", ByteArrayInputStream(cr3)) { false }.extension)
+            assertEquals("heic", files.importPhoto("IMG_1003", ByteArrayInputStream(heic)) { false }.extension)
+            assertEquals("dng", files.importPhoto("IMG_1004", ByteArrayInputStream(dng)) { false }.extension)
         } finally { folder.deleteRecursively() }
     }
     @Test fun staleRequestsCannotPublish() {

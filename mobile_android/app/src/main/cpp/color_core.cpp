@@ -103,6 +103,97 @@ const double rec709[3][3]={{.41239079926595934,.35758433938387796,.1804807884018
 const double rec709Inverse[3][3]={{3.2409699419045226,-1.537383177570094,-.49861076029300344},{-.9692436362808798,1.8759675015077206,.04155505740717563},{.05563007969699364,-.20397695888897655,1.0569715142428786}};
 const double cine[3][3]={{.599083920758,.248925516115,.102446490179},{.215075820116,.885068501744,-.10014432186},{-.032065849545,-.027658390679,1.14878199098}};
 const double cineInverse[3][3]={{1.8467789693,-.525986123,-.210545211},{-.4441532629,1.2594429028,.1493999729},{.0408554212,.0156408893,.8682072487}};
+const double rec2020[3][3]={{0.636958048301291,0.144616903586208,0.168880975164172},{0.262700212011267,0.677998071518871,0.059301716469862},{0.000000000000000,0.028072693049087,1.060985057710791}};
+const double rec2020Inverse[3][3]={{1.716651187971268,-0.355670783776392,-0.253366281373660},{-0.666684351832489,1.616481236634939,0.015768545813911},{0.017639857445311,-0.042770613257809,0.942103121235474}};
+const double canonCinema[3][3]={{0.716049646551520,0.129683477875740,0.104722802624412},{0.261261357525555,0.869642145754960,-0.130903503280514},{-0.009676346575021,-0.236481636126349,1.335215733461248}};
+const double canonCinemaInverse[3][3]={{1.489818274932184,-0.260895902183742,-0.142426521777401},{-0.458166574469273,1.261627783050228,0.159623631629965},{-0.070349667722502,0.221557667225638,0.776181603627104}};
+const double vGamut[3][3]={{0.679644469878474,0.152211412439755,0.118600044733443},{0.260685550090374,0.774894463329659,-0.035580013420033},{-0.009310198217513,-0.004612467043629,1.102980416021021}};
+const double vGamutInverse[3][3]={{1.589011773872393,-0.313204484460220,-0.180964851528006},{-0.534052910449158,1.396011433350184,0.102457671016582},{0.011179448842978,0.003194128240851,0.905535356281219}};
+const double displayP3[3][3]={{0.486570948648216,0.265667693169093,0.198217285234362},{0.228974564069749,0.691738521836506,0.079286914093745},{0.000000000000000,0.045113381858903,1.043944368900976}};
+const double adobeRgb1998[3][3]={{0.576669042910131,0.185558237906546,0.188228646234995},{0.297344975250536,0.627363566255466,0.075291458493998},{0.027031361386412,0.070688852535827,0.991337536837639}};
+const auto& matrixXyzToRgb(Space space) {
+    switch(space) {
+        case Space::Slog3: return cineInverse;
+        case Space::Gamma24: return rec709Inverse;
+        case Space::CanonLog2:
+        case Space::CanonLog3: return canonCinemaInverse;
+        case Space::NLog:
+        case Space::FLog:
+        case Space::FLog2:
+        case Space::AppleLog: return rec2020Inverse;
+        case Space::VLog: return vGamutInverse;
+        case Space::Srgb:
+        default: return srgbInverse;
+    }
+}
+const auto& matrixRgbToXyz(Space space) {
+    switch(space) {
+        case Space::Slog3: return cine;
+        case Space::Gamma24: return rec709;
+        case Space::CanonLog2:
+        case Space::CanonLog3: return canonCinema;
+        case Space::NLog:
+        case Space::FLog:
+        case Space::FLog2:
+        case Space::AppleLog: return rec2020;
+        case Space::VLog: return vGamut;
+        case Space::Srgb:
+        default: return srgb;
+    }
+}
+bool isKnownSpace(Space space) {
+    return space==Space::Srgb || space==Space::Slog3 || space==Space::Gamma24 ||
+           space==Space::CanonLog2 || space==Space::CanonLog3 || space==Space::NLog ||
+           space==Space::FLog || space==Space::FLog2 || space==Space::VLog ||
+           space==Space::AppleLog;
+}
+}
+bool isLogSpace(Space space) {
+    return space==Space::Slog3 || space==Space::CanonLog2 || space==Space::CanonLog3 ||
+           space==Space::NLog || space==Space::FLog || space==Space::FLog2 ||
+           space==Space::VLog || space==Space::AppleLog;
+}
+bool isValidInputSpace(Space space) {
+    return space==Space::Srgb || isLogSpace(space);
+}
+void convertJpegRgbToSrgb(unsigned char* rgb, size_t pixelCount, JpegColorProfile profile) {
+    if(!rgb || pixelCount==0 || profile==JpegColorProfile::Srgb) return;
+    static const auto srgbEotf=[] {
+        std::array<double,256> t{};
+        for(int i=0;i<256;++i) {
+            const double v=i/255.0;
+            t[i]=v<=0.04045 ? v/12.92 : std::pow((v+0.055)/1.055,2.4);
+        }
+        return t;
+    }();
+    static const auto adobeEotf=[] {
+        std::array<double,256> t{};
+        constexpr double g=563.0/256.0;
+        for(int i=0;i<256;++i) t[i]=std::pow(i/255.0,g);
+        return t;
+    }();
+    const auto& eotf=(profile==JpegColorProfile::AdobeRgb) ? adobeEotf : srgbEotf;
+    const auto& srcToXyz=(profile==JpegColorProfile::AdobeRgb) ? adobeRgb1998 : displayP3;
+    const Matrix3 srcToSrgb=[&] {
+        Matrix3 m{};
+        for(int i=0;i<3;++i) {
+            for(int j=0;j<3;++j) {
+                double sum=0.0;
+                for(int k=0;k<3;++k) sum+=srgbInverse[i][k]*srcToXyz[k][j];
+                m[i][j]=sum;
+            }
+        }
+        return m;
+    }();
+    for(size_t i=0;i<pixelCount;++i) {
+        const size_t off=i*3;
+        const double r=eotf[rgb[off]], g=eotf[rgb[off+1]], b=eotf[rgb[off+2]];
+        for(int c=0;c<3;++c) {
+            const double lin=std::clamp(srcToSrgb[c][0]*r+srcToSrgb[c][1]*g+srcToSrgb[c][2]*b,0.0,1.0);
+            const double enc=linearToSrgbScalar(lin);
+            rgb[off+c]=static_cast<unsigned char>(std::clamp(std::lround(enc*255.0),0L,255L));
+        }
+    }
 }
 Cube Cube::read(std::istream& stream) {
     Cube cube;
@@ -167,25 +258,132 @@ Pixel Cube::apply(Pixel rgb) const {
     return result;
 }
 Pixel encode(Pixel xyz, Space space) {
-    if(space!=Space::Srgb && space!=Space::Slog3 && space!=Space::Gamma24) throw std::invalid_argument("Unknown color space");
+    if(!isKnownSpace(space)) throw std::invalid_argument("Unknown color space");
     finite(xyz);
-    Pixel rgb=multiply(space==Space::Slog3?cineInverse:(space==Space::Gamma24?rec709Inverse:srgbInverse),xyz);
+    Pixel rgb=multiply(matrixXyzToRgb(space),xyz);
     for(double& v:rgb) {
-        if(space==Space::Slog3) v=v>=.01125?(420+std::log10((v+.01)/.19)*261.5)/1023:(v*(171.2102946929-95)/.01125+95)/1023;
-        else if(space==Space::Gamma24) v=std::pow(std::max(v,0.0),1/2.4);
-        else v=v<=.0031308?12.92*v:1.055*std::pow(v,1/2.4)-.055;
+        switch(space) {
+            case Space::Slog3:
+                v=v>=.01125?(420+std::log10((v+.01)/.19)*261.5)/1023:(v*(171.2102946929-95)/.01125+95)/1023;
+                break;
+            case Space::Gamma24:
+                v=std::pow(std::max(v,0.0),1/2.4);
+                break;
+            case Space::CanonLog2: {
+                const double x=v/0.9;
+                v=x<0.0
+                    ? -(0.24136077*std::log10(std::max(1e-12,-x*87.09937546+1.0))-0.092864125)
+                    : 0.24136077*std::log10(std::max(1e-12,x*87.09937546+1.0))+0.092864125;
+                break;
+            }
+            case Space::CanonLog3: {
+                const double x=v/0.9;
+                if(x<-0.014) v=-0.36726845*std::log10(std::max(1e-12,-x*14.98325+1.0))+0.12783901;
+                else if(x<=0.014) v=1.9754798*x+0.12512219;
+                else v=0.36726845*std::log10(std::max(1e-12,x*14.98325+1.0))+0.12240537;
+                break;
+            }
+            case Space::NLog:
+                v=v<0.328
+                    ? 0.635386119257087*std::cbrt(v+0.0075)
+                    : 0.1466275659824047*std::log(std::max(1e-12,v))+0.6050830889540567;
+                break;
+            case Space::FLog:
+                v=v<0.00089
+                    ? 8.735631*v+0.092864
+                    : 0.344676*std::log10(std::max(1e-12,0.555556*v+0.009468))+0.790453;
+                break;
+            case Space::FLog2:
+                v=v<0.000889
+                    ? 8.799461*v+0.092864
+                    : 0.245281*std::log10(std::max(1e-12,5.555556*v+0.064829))+0.384316;
+                break;
+            case Space::VLog:
+                v=v<0.01
+                    ? 5.6*v+0.125
+                    : 0.241514*std::log10(std::max(1e-12,v+0.00873))+0.598206;
+                break;
+            case Space::AppleLog: {
+                constexpr double R_0=-0.05641088, R_t=0.01, sigma=47.28711236;
+                constexpr double beta=0.00964052, gamma=0.08550479, delta=0.69336945;
+                if(v>=R_t) v=gamma*std::log2(std::max(1e-12,v+beta))+delta;
+                else if(v>=R_0) { const double d=v-R_0; v=sigma*d*d; }
+                else v=0.0;
+                break;
+            }
+            case Space::Srgb:
+            default:
+                v=v<=.0031308?12.92*v:1.055*std::pow(v,1/2.4)-.055;
+                break;
+        }
     }
     return rgb;
 }
 Pixel decode(Pixel rgb, Space space) {
-    if(space!=Space::Srgb && space!=Space::Slog3 && space!=Space::Gamma24) throw std::invalid_argument("Unknown color space");
+    if(!isKnownSpace(space)) throw std::invalid_argument("Unknown color space");
     finite(rgb);
     for(double& v:rgb) {
-        if(space==Space::Slog3) v=v>=171.2102946929/1023?std::pow(10,(v*1023-420)/261.5)*.19-.01:(v*1023-95)*.01125/(171.2102946929-95);
-        else if(space==Space::Gamma24) v=std::pow(std::max(v,0.0),2.4);
-        else v=v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);
+        switch(space) {
+            case Space::Slog3:
+                v=v>=171.2102946929/1023?std::pow(10,(v*1023-420)/261.5)*.19-.01:(v*1023-95)*.01125/(171.2102946929-95);
+                break;
+            case Space::Gamma24:
+                v=std::pow(std::max(v,0.0),2.4);
+                break;
+            case Space::CanonLog2: {
+                const double x=v<0.092864125
+                    ? -(std::pow(10.0,(0.092864125-v)/0.24136077)-1.0)/87.09937546
+                    : (std::pow(10.0,(v-0.092864125)/0.24136077)-1.0)/87.09937546;
+                v=x*0.9;
+                break;
+            }
+            case Space::CanonLog3: {
+                double x;
+                if(v<0.097465473) x=-(std::pow(10.0,(0.12783901-v)/0.36726845)-1.0)/14.98325;
+                else if(v<=0.15277891) x=(v-0.12512219)/1.9754798;
+                else x=(std::pow(10.0,(v-0.12240537)/0.36726845)-1.0)/14.98325;
+                v=x*0.9;
+                break;
+            }
+            case Space::NLog:
+                if(v<0.4418377321603128) {
+                    const double t=v/0.635386119257087;
+                    v=t*t*t-0.0075;
+                } else {
+                    v=std::exp((v-0.6050830889540567)/0.1466275659824047);
+                }
+                break;
+            case Space::FLog:
+                v=v<0.100537775223865
+                    ? (v-0.092864)/8.735631
+                    : (std::pow(10.0,(v-0.790453)/0.344676)-0.009468)/0.555556;
+                break;
+            case Space::FLog2:
+                v=v<0.100686685370811
+                    ? (v-0.092864)/8.799461
+                    : (std::pow(10.0,(v-0.384316)/0.245281)-0.064829)/5.555556;
+                break;
+            case Space::VLog:
+                v=v<0.181
+                    ? (v-0.125)/5.6
+                    : std::pow(10.0,(v-0.598206)/0.241514)-0.00873;
+                break;
+            case Space::AppleLog: {
+                constexpr double R_0=-0.05641088, R_t=0.01, sigma=47.28711236;
+                constexpr double beta=0.00964052, gamma=0.08550479, delta=0.69336945;
+                constexpr double P_t=sigma*(R_t-R_0)*(R_t-R_0);
+                if(v>=P_t) v=std::exp2((v-delta)/gamma)-beta;
+                else if(v>=0.0) v=std::sqrt(v/sigma)+R_0;
+                else v=R_0;
+                break;
+            }
+            case Space::Srgb:
+            default:
+                v=v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);
+                break;
+        }
     }
-    return multiply(space==Space::Slog3?cine:(space==Space::Gamma24?rec709:srgb),rgb);
+    return multiply(matrixRgbToXyz(space),rgb);
 }
 Pixel xyzToLinearSrgb(Pixel xyz) { return multiply(srgbInverse,xyz); }
 Pixel decodeSrgb8(unsigned char red,unsigned char green,unsigned char blue) {
@@ -365,7 +563,7 @@ Pixel adjustTone(Pixel rgb,double contrast,double saturation,double vibrance,dou
     return oklabToSrgbGamutSafe(L,a,b);
 }
 Pixel render(Pixel xyz,const Cube& cube,Space input,Space output,double strength,double ev) {
-    if(input!=Space::Srgb && input!=Space::Slog3) throw std::invalid_argument("Unsupported input space");
+    if(!isValidInputSpace(input)) throw std::invalid_argument("Unsupported input space");
     if(output!=Space::Srgb && output!=Space::Gamma24) throw std::invalid_argument("Unsupported output space");
     if(!std::isfinite(strength)||strength<0||strength>1||!std::isfinite(ev)||std::abs(ev)>16) throw std::invalid_argument("Invalid rendering parameters");
     const double exposure=std::exp2(ev);
@@ -385,8 +583,8 @@ Pixel compressGamutLinear(Pixel xyz, Space workingSpace, double strength) {
     if(!std::isfinite(strength)||strength<0.0||strength>1.0)
         throw std::invalid_argument("Invalid gamut compression strength");
     if(strength<=1e-6) return xyz;
-    const auto& toRgb = (workingSpace==Space::Slog3) ? cineInverse : (workingSpace==Space::Gamma24 ? rec709Inverse : srgbInverse);
-    const auto& toXyz = (workingSpace==Space::Slog3) ? cine : (workingSpace==Space::Gamma24 ? rec709 : srgb);
+    const auto& toRgb = matrixXyzToRgb(workingSpace);
+    const auto& toXyz = matrixRgbToXyz(workingSpace);
     Pixel rgb=multiply(toRgb, xyz);
     const double ach=std::max({rgb[0],rgb[1],rgb[2]});
     if(ach<=1e-9) return {0.0,0.0,0.0};
@@ -435,7 +633,7 @@ Pixel applyHighlightRolloff(Pixel linearRgb, double strength) {
     return out;
 }
 Pixel renderV2(Pixel xyz,const Cube& cube,Space input,Space output,double strength,double ev,double gamutCompression,double highlightRolloff) {
-    if(input!=Space::Srgb && input!=Space::Slog3) throw std::invalid_argument("Unsupported input space");
+    if(!isValidInputSpace(input)) throw std::invalid_argument("Unsupported input space");
     if(output!=Space::Srgb && output!=Space::Gamma24) throw std::invalid_argument("Unsupported output space");
     if(!std::isfinite(strength)||strength<0||strength>1||!std::isfinite(ev)||std::abs(ev)>16||
        !std::isfinite(gamutCompression)||gamutCompression<0||gamutCompression>1||
@@ -452,7 +650,7 @@ Pixel renderV2(Pixel xyz,const Cube& cube,Space input,Space output,double streng
         look=cube.apply(base);
         if(output!=Space::Srgb) look=encode(decode(look,output),Space::Srgb);
     } else {
-        look=cube.apply(encode(xyz, Space::Slog3));
+        look=cube.apply(encode(xyz, input));
         if(highlightRolloff>0.0) {
             auto srgbToLinUnclamped=[](double v) {
                 v=std::max(0.0, v);

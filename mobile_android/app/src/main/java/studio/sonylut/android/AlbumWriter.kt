@@ -11,9 +11,9 @@ import java.util.concurrent.CancellationException
 class AlbumWriter(private val resolver: ContentResolver) {
     fun save(source: File, cancelled: () -> Boolean): Uri {
         val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME,"SonyLUT_${System.currentTimeMillis()}_${UUID.randomUUID()}.jpg")
+            put(MediaStore.Images.Media.DISPLAY_NAME,"LumenLUT_${System.currentTimeMillis()}_${UUID.randomUUID()}.jpg")
             put(MediaStore.Images.Media.MIME_TYPE,"image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/SonyLUTStudio")
+            put(MediaStore.Images.Media.RELATIVE_PATH,"Pictures/LumenLUT")
             put(MediaStore.Images.Media.IS_PENDING,1)
         }
         return publishPendingImage(

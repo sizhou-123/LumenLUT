@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -45,17 +46,27 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -65,14 +76,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -99,7 +110,7 @@ internal enum class SliderStyle {
 @Composable
 fun StudioTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = lightColorScheme(
+        colorScheme = darkColorScheme(
             primary = StudioPalette.Copper,
             onPrimary = StudioPalette.OnSapphire,
             secondary = StudioPalette.Copper,
@@ -158,10 +169,14 @@ data class EditorState(
     val analyzingScene: Boolean = false,
     val gpuPreviewActive: Boolean = false,
     val detailTileActive: Boolean = false,
-    val filmEffects: FilmEffectsState = FilmEffectsState()
+    val filmEffects: FilmEffectsState = FilmEffectsState(),
+    val hiddenParams: Set<String> = emptySet()
 ) {
     val canRender: Boolean
-        get() = photoName != null && lutName != null && input in listOf(0, 1) && output in listOf(0, 2) && (raw || input == 0)
+        get() = photoName != null && lutName != null &&
+            input in ColorSpaces.VALID_INPUT_IDS &&
+            output in ColorSpaces.VALID_OUTPUT_IDS &&
+            (raw || input == 0)
 }
 
 @Composable
@@ -214,10 +229,21 @@ fun StudioEditor(
     onSliderFinish: () -> Unit = onPreview,
     onFullscreenChanged: (Boolean) -> Unit = {},
     onFilmEffects: (FilmEffectsState, String?) -> Unit = { _, _ -> },
-    onResetFilmEffects: () -> Unit = {}
+    onResetFilmEffects: () -> Unit = {},
+    startOnHome: Boolean = false,
+    openEditorSignal: Int = 0,
+    openHomeSignal: Int = 0,
+    onVideo: () -> Unit = {},
+    onToggleParamHidden: (String) -> Unit = {},
+    batchExportState: BatchExportState = BatchExportState(),
+    onStartBatchExport: (List<SavedAsset>) -> Unit = {},
+    onCancelBatchExport: () -> Unit = {},
+    onResetBatchExport: () -> Unit = {},
+    initialScopeMode: ScopeMode = ScopeMode.OFF
 ) {
     val previewStale = state.preview != null && !state.previewCurrent
     val selectionKey = (photoId ?: state.photoName) to (lutId ?: state.lutName)
+    var showBatchDialog by remember { mutableStateOf(false) }
     val showWbTab = state.raw || state.pipelineVersion == 2
     val tabs = remember(showWbTab) {
         if (showWbTab) listOf(
@@ -229,7 +255,7 @@ fun StudioEditor(
             InspectorTab.FILM, InspectorTab.EXPORT
         )
     }
-    var activeTab by remember { mutableStateOf(tabs.getOrElse(initialTabIndex) { InspectorTab.COLOR }) }
+    var activeTab by rememberSaveable { mutableStateOf(tabs.getOrElse(initialTabIndex) { InspectorTab.COLOR }) }
     if (activeTab !in tabs) activeTab = InspectorTab.COLOR
     var openedLibrary by remember { mutableStateOf<AssetKind?>(null) }
     val useLutLibrary = onSelectSaved != null && (savedLuts.isNotEmpty() || state.lutName != null)
@@ -238,8 +264,8 @@ fun StudioEditor(
     }
 
     val workbench: @Composable (Modifier, Boolean) -> Unit = { modifier, isLandscape ->
-        val sheetShape = if (isLandscape) RoundedCornerShape(24.dp)
-        else RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        val sheetShape = if (isLandscape) RoundedCornerShape(16.dp)
+        else RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
 
         WorkbenchSheet(modifier = modifier, shape = sheetShape) {
             if (creativeTools != null) {
@@ -264,25 +290,9 @@ fun StudioEditor(
                         .fillMaxSize()
                         .testTag("adjustment_scroll")
                         .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    if (onSelectSaved != null) {
-                        ImportedLibraryPanel(
-                            photos = savedPhotos,
-                            luts = savedLuts,
-                            photoId = photoId,
-                            lutId = lutId,
-                            busy = state.busy,
-                            onSelect = onSelectSaved,
-                            onRemove = onRemoveSaved,
-                            onPhoto = onPhoto,
-                            onLut = onLut,
-                            opened = openedLibrary,
-                            onOpenedChange = { openedLibrary = it }
-                        )
-                    }
-
                     when (tab) {
                         InspectorTab.COLOR -> {
                             LutFilmstripSection(
@@ -291,15 +301,23 @@ fun StudioEditor(
                                 lutId = lutId,
                                 hasSavedLuts = onSelectSaved != null && savedLuts.isNotEmpty(),
                                 onSelectLut = onSelectSaved,
-                                onPickLut = onPickLut
+                                onPickLut = onPickLut,
+                                photoCount = savedPhotos.size,
+                                onOpenPhotos = if (onSelectSaved != null) { { openedLibrary = AssetKind.PHOTO } } else null
                             )
                             SignalFlowSpaceStrip(
                                 state = state,
                                 onInput = onInput,
-                                onOutput = onOutput
+                                onOutput = onOutput,
+                                onPipelineVersion = onPipelineVersion
                             )
-                            WorkbenchHairline()
-                            AdjustmentsDeck(state, onStrength, onExposure, onSliderFinish, onPipelineVersion)
+                            AdjustmentsDeck(
+                                state = state,
+                                onStrength = onStrength,
+                                onExposure = onExposure,
+                                onPreview = onSliderFinish,
+                                onToggleParamHidden = onToggleParamHidden
+                            )
                         }
                         InspectorTab.TONE -> {
                             ToneOptionsCard(
@@ -316,7 +334,8 @@ fun StudioEditor(
                                 onGamutCompression = onGamutCompression,
                                 onHighlights = onHighlights,
                                 onShadows = onShadows,
-                                onMemoryHsl = onMemoryHsl
+                                onMemoryHsl = onMemoryHsl,
+                                onToggleParamHidden = onToggleParamHidden
                             )
                         }
                         InspectorTab.LOCAL -> {
@@ -329,7 +348,8 @@ fun StudioEditor(
                                 onRemoveMask = onRemoveMask,
                                 onToggleMaskOverlay = onToggleMaskOverlay,
                                 onPreview = onSliderFinish,
-                                onPipelineVersion = onPipelineVersion
+                                onPipelineVersion = onPipelineVersion,
+                                onToggleParamHidden = onToggleParamHidden
                             )
                         }
                         InspectorTab.FILM -> {
@@ -338,95 +358,184 @@ fun StudioEditor(
                                 onFilmEffects = onFilmEffects,
                                 onResetFilmEffects = onResetFilmEffects,
                                 onPreview = onSliderFinish,
-                                onPipelineVersion = onPipelineVersion
+                                onPipelineVersion = onPipelineVersion,
+                                onToggleParamHidden = onToggleParamHidden
                             )
                         }
                         InspectorTab.WB -> {
                             if (showWbTab) {
                                 RawWhiteBalanceCard(
-                                    state, onManualWhiteBalance, onTemperature, onTint, onSliderFinish
+                                    state = state,
+                                    onManualWhiteBalance = onManualWhiteBalance,
+                                    onTemperature = onTemperature,
+                                    onTint = onTint,
+                                    onPreview = onSliderFinish,
+                                    onToggleParamHidden = onToggleParamHidden
                                 )
                             }
                         }
-                        InspectorTab.EXPORT -> ExportOptionsCard(state, onJpegQuality)
+                        InspectorTab.EXPORT -> ExportOptionsCard(
+                            state = state,
+                            onQuality = onJpegQuality,
+                            savedPhotoCount = savedPhotos.size,
+                            batchExportRunning = batchExportState.running,
+                            onOpenBatchExport = if (savedPhotos.isNotEmpty()) {
+                                {
+                                    onResetBatchExport()
+                                    showBatchDialog = true
+                                }
+                            } else null
+                        )
                     }
                 }
             }
         }
     }
 
-    Box(
+    var home by rememberSaveable { mutableStateOf(startOnHome) }
+    LaunchedEffect(openEditorSignal) {
+        if (openEditorSignal > 0) home = false
+    }
+    LaunchedEffect(openHomeSignal) {
+        if (openHomeSignal > 0) home = true
+    }
+    val selectAsset: (SavedAsset) -> Unit = {
+        home = false
+        onSelectSaved?.invoke(it)
+    }
+    if (onSelectSaved != null) {
+        ImportedLibraryPanel(
+            photos = savedPhotos, luts = savedLuts, photoId = photoId, lutId = lutId,
+            busy = state.busy, onSelect = selectAsset, onRemove = onRemoveSaved,
+            onPhoto = { home = false; onPhoto() }, onLut = { home = false; onLut() },
+            opened = openedLibrary, onOpenedChange = { openedLibrary = it }, showShelf = false
+        )
+        if (home) {
+            StudioHome(
+                state, savedPhotos.size, savedLuts,
+                onPhoto = { home = false; onPhoto() }, onLut = { home = false; onLut() },
+                onStudio = { home = false }, onLibrary = { openedLibrary = it },
+                onSelect = selectAsset, onCancel = onCancel, onRetry = onRetry,
+                onVideo = onVideo
+            )
+            return
+        }
+        BackHandler(enabled = !state.busy && openedLibrary == null) { home = true }
+    }
+
+    val preview: @Composable (Modifier, Boolean) -> Unit = { modifier, compact ->
+        PreviewSection(
+            state, previewStale, onPhoto, onPickLut, onPreview,
+            modifier = modifier, compact = compact,
+            selectionKey = selectionKey, gpuPreviewSlot = gpuPreviewSlot,
+            detailTile = detailTile, onZoomViewportChanged = onZoomViewportChanged,
+            onPreviewCompareStateChanged = onPreviewCompareStateChanged,
+            onFullscreenChanged = onFullscreenChanged,
+            initialScopeMode = initialScopeMode
+        )
+    }
+
+    if (showBatchDialog || batchExportState.running) {
+        BatchExportDialog(
+            photos = savedPhotos,
+            activePhotoId = photoId,
+            lutName = state.lutName,
+            inputSpace = state.input,
+            outputSpace = state.output,
+            jpegQuality = state.jpegQuality,
+            state = batchExportState,
+            onStart = onStartBatchExport,
+            onCancel = onCancelBatchExport,
+            onDismiss = {
+                showBatchDialog = false
+                onResetBatchExport()
+            }
+        )
+    }
+
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(StudioPalette.BackgroundBrush)
     ) {
-        Scaffold(
-            containerColor = Color.Transparent,
-            bottomBar = {
-                StudioBottomBar(
-                    state = state,
-                    previewStale = previewStale,
-                    onPreview = onPreview,
-                    onSave = onSave,
-                    onCancel = onCancel,
-                    onRetry = onRetry
+        val sideBySide = maxWidth >= 640.dp && maxWidth > maxHeight && state.preview != null
+        val imageWidth = minOf(maxWidth * 0.62f, maxWidth - 306.dp)
+        val shortScreen = maxHeight < 240.dp
+        Row(Modifier.fillMaxSize()) {
+            if (sideBySide) {
+                preview(
+                    Modifier.width(imageWidth).fillMaxHeight().systemBarsPadding().padding(6.dp),
+                    shortScreen
                 )
             }
-        ) { padding ->
-            Column(
-                modifier = Modifier
-                    .padding(padding)
-                    .statusBarsPadding()
-                    .fillMaxSize()
-            ) {
-                StudioTopBar(
-                    state = state,
-                    onPhoto = onPhoto,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                )
-
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    if (maxWidth >= 640.dp && maxWidth > maxHeight) {
-                        val compactPreview = maxHeight < 240.dp
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 16.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            PreviewSection(
-                                state, previewStale, onPhoto,
-                                modifier = Modifier.weight(1.12f).fillMaxHeight(),
-                                compact = compactPreview, selectionKey = selectionKey,
-                                gpuPreviewSlot = gpuPreviewSlot,
-                                detailTile = detailTile,
-                                onZoomViewportChanged = onZoomViewportChanged,
-                                onPreviewCompareStateChanged = onPreviewCompareStateChanged,
-                                onFullscreenChanged = onFullscreenChanged
-                            )
-                            workbench(Modifier.weight(1f).fillMaxHeight(), true)
-                        }
+            Scaffold(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                containerColor = Color.Transparent,
+                bottomBar = {
+                    StudioBottomBar(
+                        state = state, previewStale = previewStale, onPreview = onPreview,
+                        onSave = onSave, onCancel = onCancel, onRetry = onRetry
+                    )
+                }
+            ) { padding ->
+                Column(
+                    modifier = Modifier
+                        .padding(padding)
+                        .statusBarsPadding()
+                        .fillMaxSize()
+                ) {
+                    val photoFormat = if (state.raw) "RAW" else "JPEG"
+                    val dimensions = state.sourceInfo?.let { info ->
+                        if (info.width != null && info.height != null) " · ${info.width}×${info.height}" else ""
+                    }.orEmpty()
+                    MediaModeHeader(
+                        current = MediaMode.PHOTO,
+                        busy = state.busy,
+                        fileName = state.photoName,
+                        detail = photoFormat + dimensions,
+                        onSwitch = onVideo,
+                        onReplace = onPhoto,
+                        onHome = if (onSelectSaved != null) { { home = true } } else null,
+                        onOpenPhotos = if (onSelectSaved != null) { { openedLibrary = AssetKind.PHOTO } } else null
+                    )
+                    if (sideBySide) {
+                        workbench(Modifier.weight(1f).fillMaxWidth().padding(end = 6.dp), true)
                     } else {
-                        val previewHeight = minOf(maxWidth * 0.78f, maxHeight * 0.45f, 380.dp)
-                            .coerceAtLeast(100.dp)
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            PreviewSection(
-                                state, previewStale, onPhoto,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp)
-                                    .height(previewHeight),
-                                compact = previewHeight < 215.dp, selectionKey = selectionKey,
-                                gpuPreviewSlot = gpuPreviewSlot,
-                                detailTile = detailTile,
-                                onZoomViewportChanged = onZoomViewportChanged,
-                                onPreviewCompareStateChanged = onPreviewCompareStateChanged,
-                                onFullscreenChanged = onFullscreenChanged
-                            )
-                            workbench(Modifier.weight(1f).fillMaxWidth(), false)
+                        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                            val photo = state.preview
+                            if (photo == null && maxWidth >= 640.dp && maxWidth > maxHeight) {
+                                val compactPreview = maxHeight < 240.dp
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    preview(Modifier.weight(1.12f).fillMaxHeight(), compactPreview)
+                                    workbench(Modifier.weight(1f).fillMaxHeight(), true)
+                                }
+                            } else {
+                                val side = if (photo == null) 10.dp else 2.dp
+                                val previewHeight = if (photo == null) {
+                                    minOf(maxWidth * 0.92f, maxHeight * 0.52f, 430.dp).coerceAtLeast(100.dp)
+                                } else {
+                                    val width = (maxWidth - side * 2 - 2.dp).coerceAtLeast(1.dp)
+                                    val fit = width * (photo.height.toFloat() / photo.width.coerceAtLeast(1)) + 34.dp
+                                    val controls = minOf(254.dp, maxHeight * 0.46f)
+                                    minOf(fit, maxHeight * 0.68f, maxHeight - controls)
+                                        .coerceAtLeast(minOf(132.dp, maxHeight * 0.48f))
+                                }
+                                Column(
+                                    modifier = Modifier.fillMaxSize(),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    preview(
+                                        Modifier.fillMaxWidth().padding(horizontal = side).height(previewHeight),
+                                        previewHeight < 215.dp
+                                    )
+                                    workbench(Modifier.weight(1f).fillMaxWidth(), false)
+                                }
+                            }
                         }
                     }
                 }
@@ -446,103 +555,12 @@ private fun WorkbenchHairline() {
 }
 
 @Composable
-private fun StudioTopBar(
-    state: EditorState,
-    onPhoto: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val hasPhoto = state.photoName != null
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 38.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp)
-    ) {
-        AlphaApertureMark(sizeDp = 25)
-        if (!hasPhoto) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text(
-                    text = "LUT Studio",
-                    color = StudioPalette.InkPrimary,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.5).sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(StudioPalette.CopperTint)
-                        .border(0.7.dp, StudioPalette.CopperBorder, RoundedCornerShape(5.dp))
-                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = "α",
-                        color = StudioPalette.Copper,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-        } else {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = state.photoName.orEmpty(),
-                        modifier = Modifier.weight(1f, fill = false),
-                        color = StudioPalette.InkPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    FormatBadge(isRaw = state.raw)
-                    state.sourceInfo?.let { info ->
-                        if (info.width != null && info.height != null) {
-                            Text(
-                                text = "${info.width}×${info.height}",
-                                color = StudioPalette.InkTertiary,
-                                fontSize = 10.5.sp,
-                                style = TextStyle(fontFeatureSettings = "tnum")
-                            )
-                        }
-                    }
-                }
-            }
-            PorcelainPillButton(
-                onClick = onPhoto,
-                enabled = !state.busy,
-                modifier = Modifier.heightIn(min = 33.dp),
-                contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp)
-            ) {
-                PhotoIcon(color = if (state.busy) StudioPalette.InkDisabled else StudioPalette.InkSecondary, sizeDp = 13)
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    text = "换照片",
-                    color = if (state.busy) StudioPalette.InkDisabled else StudioPalette.InkPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun PreviewSection(
     state: EditorState,
     previewStale: Boolean,
     onPhoto: () -> Unit,
+    onPickLut: () -> Unit,
+    onPreview: () -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
     selectionKey: Any? = state.photoName,
@@ -550,25 +568,43 @@ private fun PreviewSection(
     detailTile: DetailTileOverlay? = null,
     onZoomViewportChanged: (PreviewBounds, PreviewTransform) -> Unit = { _, _ -> },
     onPreviewCompareStateChanged: (showingOriginal: Boolean, splitEnabled: Boolean, splitFraction: Float) -> Unit = { _, _, _ -> },
-    onFullscreenChanged: (Boolean) -> Unit = {}
+    onFullscreenChanged: (Boolean) -> Unit = {},
+    initialScopeMode: ScopeMode = ScopeMode.OFF
 ) {
     var heldOriginal by remember(selectionKey, state.preview, state.originalPreview) { mutableStateOf(false) }
     var pinnedOriginal by remember(selectionKey, state.preview, state.originalPreview) { mutableStateOf(false) }
     var split by remember(selectionKey) { mutableStateOf(false) }
     var splitFraction by remember(selectionKey) { mutableStateOf(0.5f) }
     var fullscreen by remember(selectionKey) { mutableStateOf(false) }
+    var scopeMode by rememberSaveable(selectionKey) { mutableStateOf(initialScopeMode) }
     val zoom = remember(selectionKey) { PhotoZoomState() }
     val canCompare = (state.preview != null && state.originalPreview != null) || state.gpuPreviewActive
     val showingOriginal = canCompare && (heldOriginal || pinnedOriginal)
+    val activeScopeBitmap = if (showingOriginal && state.originalPreview != null) state.originalPreview else state.preview
+    val scopeData by produceState<ImageScopeData?>(
+        initialValue = if (scopeMode != ScopeMode.OFF && activeScopeBitmap != null) {
+            ImageScopeCalculator.computeFromBitmap(activeScopeBitmap)
+        } else null,
+        scopeMode,
+        activeScopeBitmap
+    ) {
+        value = if (scopeMode == ScopeMode.OFF || activeScopeBitmap == null) {
+            null
+        } else {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                ImageScopeCalculator.computeFromBitmap(activeScopeBitmap)
+            }
+        }
+    }
     androidx.compose.runtime.SideEffect {
         onPreviewCompareStateChanged(showingOriginal, split, splitFraction)
     }
 
     if (state.preview != null) {
-        val frameShape = RoundedCornerShape(12.dp)
+        val frameShape = RoundedCornerShape(10.dp)
         Column(
             modifier = modifier.testTag("photo_preview"),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             // Pure unobstructed zero-chroma dark photo stage (no permanent corner/bottom pills over pixels)
             Box(
@@ -577,7 +613,7 @@ private fun PreviewSection(
                     .fillMaxWidth()
                     .clip(frameShape)
                     .background(StudioPalette.PhotoStageLoaded)
-                    .padding(2.dp),
+                    .padding(1.dp),
                 contentAlignment = Alignment.Center
             ) {
                 ZoomablePhoto(
@@ -600,37 +636,46 @@ private fun PreviewSection(
                     },
                     onZoomChanged = onZoomViewportChanged
                 )
+                if (scopeMode != ScopeMode.OFF && scopeData != null) {
+                    ImageScopeOverlay(
+                        mode = scopeMode,
+                        data = scopeData,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 6.dp, end = 6.dp)
+                    )
+                }
             }
 
             // Slim preview utility bar anchored below the image (zero overlap with photo)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(36.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .heightIn(min = 28.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(StudioPalette.GlassCardStrong)
-                    .border(0.75.dp, StudioPalette.Hairline, RoundedCornerShape(12.dp))
+                    .border(0.75.dp, StudioPalette.Hairline, RoundedCornerShape(10.dp))
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (canCompare) {
                     Row(
                         modifier = Modifier
-                            .height(28.dp)
+                            .heightIn(min = 24.dp)
                             .clip(CircleShape)
                             .background(StudioPalette.RecessedTrackSubtle)
                             .border(0.75.dp, StudioPalette.Hairline, CircleShape)
-                            .padding(horizontal = 3.dp),
+                            .padding(horizontal = 2.dp, vertical = 1.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (showingOriginal) StudioPalette.ObsidianBottom else Color.Transparent)
+                                .background(if (showingOriginal) StudioPalette.CopperTint else Color.Transparent)
                                 .clickable { pinnedOriginal = !pinnedOriginal }
-                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -715,6 +760,30 @@ private fun PreviewSection(
                     }
                 }
 
+                Row(
+                    modifier = Modifier
+                        .heightIn(min = 24.dp)
+                        .clip(CircleShape)
+                        .background(if (scopeMode != ScopeMode.OFF) StudioPalette.CopperTint else StudioPalette.RecessedTrackSubtle)
+                        .border(
+                            0.75.dp,
+                            if (scopeMode != ScopeMode.OFF) StudioPalette.Copper else StudioPalette.Hairline,
+                            CircleShape
+                        )
+                        .clickable { scopeMode = scopeMode.next() }
+                        .padding(horizontal = 7.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = scopeMode.chipLabel,
+                        color = if (scopeMode != ScopeMode.OFF) StudioPalette.Copper else StudioPalette.InkSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = if (scopeMode != ScopeMode.OFF) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+
                 Spacer(Modifier.weight(1f, fill = true))
 
                 PhotoPreviewControls(
@@ -727,152 +796,31 @@ private fun PreviewSection(
             }
         }
     } else {
-        val stageShape = RoundedCornerShape(20.dp)
-        Box(
-            modifier = modifier
-                .testTag("photo_preview")
-                .shadow(
-                    elevation = 8.dp,
-                    shape = stageShape,
-                    ambientColor = StudioPalette.ShadowAmbient,
-                    spotColor = StudioPalette.ShadowSpot
-                )
-                .clip(stageShape)
-                .background(StudioPalette.PhotoStage)
-                .border(1.dp, StudioPalette.GlassBorderBrush, stageShape),
-            contentAlignment = Alignment.Center
-        ) {
-            // Sunlit Prism Gallery Light-Table Backdrop
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                // Warm copper-apricot & glacier-blue optical caustic scatter
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xD8FFFFFF), Color(0x44FFFFFF), Color.Transparent),
-                        center = Offset(size.width * 0.50f, size.height * 0.42f),
-                        radius = size.maxDimension * 0.80f
-                    )
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0x2CD9632B), Color(0x0CD9632B), Color.Transparent),
-                        center = Offset(size.width * 0.24f, size.height * 0.26f),
-                        radius = size.minDimension * 0.55f
-                    ),
-                    radius = size.minDimension * 0.55f,
-                    center = Offset(size.width * 0.24f, size.height * 0.26f)
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0x264672A8), Color(0x0A4672A8), Color.Transparent),
-                        center = Offset(size.width * 0.78f, size.height * 0.72f),
-                        radius = size.minDimension * 0.55f
-                    ),
-                    radius = size.minDimension * 0.55f,
-                    center = Offset(size.width * 0.78f, size.height * 0.72f)
-                )
-
-                // Viewfinder corners
-                val inset = 15.dp.toPx()
-                val corner = 12.dp.toPx()
-                val stroke = 1.2.dp.toPx()
-                val bracket = StudioPalette.InkTertiary.copy(alpha = 0.36f)
-                drawLine(bracket, Offset(inset, inset), Offset(inset + corner, inset), stroke, StrokeCap.Round)
-                drawLine(bracket, Offset(inset, inset), Offset(inset, inset + corner), stroke, StrokeCap.Round)
-                drawLine(bracket, Offset(size.width - inset - corner, inset), Offset(size.width - inset, inset), stroke, StrokeCap.Round)
-                drawLine(bracket, Offset(size.width - inset, inset), Offset(size.width - inset, inset + corner), stroke, StrokeCap.Round)
-                drawLine(bracket, Offset(inset, size.height - inset), Offset(inset + corner, size.height - inset), stroke, StrokeCap.Round)
-                drawLine(bracket, Offset(inset, size.height - inset - corner), Offset(inset, size.height - inset), stroke, StrokeCap.Round)
-                drawLine(bracket, Offset(size.width - inset - corner, size.height - inset), Offset(size.width - inset, size.height - inset), stroke, StrokeCap.Round)
-                drawLine(bracket, Offset(size.width - inset, size.height - inset - corner), Offset(size.width - inset, size.height - inset), stroke, StrokeCap.Round)
-            }
-
-            if (!compact && state.photoName == null) {
-                Text(
-                    text = "α · S-LOG3",
-                    color = StudioPalette.InkTertiary.copy(alpha = 0.72f),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.9.sp,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 24.dp, top = 16.dp)
-                )
-                Text(
-                    text = "3D CUBE",
-                    color = StudioPalette.InkTertiary.copy(alpha = 0.72f),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.9.sp,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(end = 24.dp, top = 16.dp)
-                )
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = if (compact) 12.dp else 20.dp, vertical = if (compact) 8.dp else 14.dp)
-            ) {
+        Box(modifier.testTag("photo_preview").background(StudioPalette.PhotoStage),
+            contentAlignment = Alignment.Center) {
+            if (state.photoName == null) DuskArtwork(Modifier.matchParentSize())
+            Box(Modifier.matchParentSize().background(Color(0x66060A12)))
+            Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!compact) {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .shadow(6.dp, CircleShape, ambientColor = StudioPalette.ShadowAmbient, spotColor = StudioPalette.ShadowSpot)
-                            .clip(CircleShape)
-                            .background(StudioPalette.GlassCardStrong)
-                            .border(1.dp, StudioPalette.GlassBorderBrush, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (state.photoName == null) {
-                            AlphaApertureMark(sizeDp = 28)
-                        } else {
-                            CubeLutIcon(color = StudioPalette.Copper, sizeDp = 21)
-                        }
-                    }
-                    Spacer(Modifier.height(9.dp))
+                    Text(state.photoName ?: "选择照片开始调色", color = Color.White,
+                        fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
                 }
-                Text(
-                    text = if (state.photoName == null) "让色彩，成为风格" else "照片已就绪",
-                    color = StudioPalette.InkPrimary,
-                    fontSize = if (compact) 15.5.sp else 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.4).sp,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = if (state.photoName == null) {
-                        if (compact) "支持 Sony ARW 与 JPEG" else "支持 Sony ARW 与 JPEG 原片调色"
-                    } else {
-                        "在下方滑选胶片风格并匹配色彩空间"
-                    },
-                    color = StudioPalette.InkSecondary,
-                    fontSize = 11.5.sp,
-                    textAlign = TextAlign.Center
-                )
-                if (state.photoName == null) {
-                    Spacer(Modifier.height(if (compact) 8.dp else 13.dp))
-                    SapphireHeroButton(
-                        onClick = onPhoto,
-                        enabled = !state.busy,
-                        modifier = Modifier.heightIn(min = if (compact) 36.dp else 40.dp),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(if (state.busy) StudioPalette.InkDisabled else StudioPalette.CopperSoft)
-                        )
-                        Spacer(Modifier.width(7.dp))
-                        Text(
-                            text = "选择照片",
-                            color = if (state.busy) StudioPalette.InkDisabled else Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                SapphireHeroButton(onClick = when {
+                    state.photoName == null -> onPhoto
+                    state.canRender -> onPreview
+                    else -> onPickLut
+                },
+                    enabled = !state.busy) {
+                    Text(when {
+                        state.busy -> "处理中…"
+                        state.photoName == null -> "选择照片"
+                        state.lutName == null -> "选择 LUT"
+                        state.canRender -> "生成预览"
+                        else -> "更换风格"
+                    }, color = if (state.busy) StudioPalette.InkDisabled else StudioPalette.OnSapphire,
+                        fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -909,7 +857,7 @@ private fun StudioModeBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEach { tab ->
@@ -923,11 +871,11 @@ private fun StudioModeBar(
                 Column(
                     modifier = Modifier
                         .weight(tabWeight)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSelect(tab) }
-                        .padding(top = 6.dp, bottom = 4.dp),
+                        .clip(RoundedCornerShape(10.dp))
+                        .selectable(selected = selected, role = Role.Tab) { onSelect(tab) }
+                        .padding(top = 3.dp, bottom = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -971,77 +919,29 @@ private fun LutFilmstripSection(
     lutId: String?,
     hasSavedLuts: Boolean,
     onSelectLut: ((SavedAsset) -> Unit)?,
-    onPickLut: () -> Unit
+    onPickLut: () -> Unit,
+    photoCount: Int = 0,
+    onOpenPhotos: (() -> Unit)? = null
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Text(
-                text = "色彩风格",
-                color = StudioPalette.InkPrimary,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            if (state.lutName != null) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .clip(CircleShape)
-                        .background(StudioPalette.CopperTint)
-                        .border(0.7.dp, StudioPalette.CopperBorder, CircleShape)
-                        .padding(horizontal = 8.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = state.lutName,
-                        color = StudioPalette.Copper,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
-            if (state.lutName != null) Spacer(Modifier.weight(1f))
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(StudioPalette.RecessedTrackSubtle)
-                    .border(0.75.dp, StudioPalette.Hairline, CircleShape)
-                    .clickable(enabled = !state.busy, onClick = onPickLut)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = when {
-                        state.lutName != null -> "更换 LUT"
-                        hasSavedLuts -> "选择 LUT"
-                        else -> "导入 CUBE"
-                    },
-                    color = if (state.busy) StudioPalette.InkDisabled else StudioPalette.Copper,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-            }
-        }
-
-        // Horizontal 35mm Filmstrip LUT Cards
-        val orderedLuts = remember(savedLuts) {
-            savedLuts.sortedWith(compareByDescending<SavedAsset> { it.favorite }.thenBy { it.name })
-        }
+    val orderedLuts = remember(savedLuts) {
+        savedLuts.sortedWith(compareByDescending<SavedAsset> { it.favorite }.thenBy { it.name })
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 28.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
+                .weight(1f)
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (orderedLuts.isNotEmpty() && onSelectLut != null) {
                 orderedLuts.forEach { asset ->
                     val selected = asset.id == lutId || (lutId == null && asset.name == state.lutName)
-                    FilmstripLutCard(
+                    CompactLutPill(
                         name = asset.name,
                         selected = selected,
                         favorite = asset.favorite,
@@ -1049,107 +949,152 @@ private fun LutFilmstripSection(
                         onClick = { onSelectLut(asset) }
                     )
                 }
-                AddLutFilmCard(
-                    label = "更多 LUT",
-                    enabled = !state.busy,
-                    onClick = onPickLut
-                )
             } else if (state.lutName != null) {
-                FilmstripLutCard(
+                CompactLutPill(
                     name = state.lutName,
                     selected = true,
                     favorite = false,
                     enabled = !state.busy,
                     onClick = onPickLut
                 )
-                AddLutFilmCard(
-                    label = "更换 LUT",
-                    enabled = !state.busy,
-                    onClick = onPickLut
-                )
             } else {
-                AddLutFilmCard(
-                    label = "导入 .cube",
-                    enabled = !state.busy,
-                    highlighted = true,
-                    onClick = onPickLut
+                Text(
+                    text = "尚未选择 LUT",
+                    color = StudioPalette.InkTertiary,
+                    fontSize = 11.sp,
+                    maxLines = 1
                 )
-                listOf("胶片暖调", "青橙电影", "日系柔和").forEach { ghost ->
-                    GhostLutCard(ghost, enabled = !state.busy, onClick = onPickLut)
-                }
             }
+        }
+        if (onOpenPhotos != null && photoCount > 0) {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 26.dp)
+                    .clip(CircleShape)
+                    .background(StudioPalette.RecessedTrackSubtle)
+                    .border(0.75.dp, StudioPalette.Hairline, CircleShape)
+                    .clickable(enabled = !state.busy, onClick = onOpenPhotos)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                PhotoIcon(color = StudioPalette.InkSecondary, sizeDp = 11)
+                Text(
+                    text = "照片库 $photoCount",
+                    color = StudioPalette.InkSecondary,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .heightIn(min = 26.dp)
+                .clip(CircleShape)
+                .background(StudioPalette.CopperTint)
+                .border(0.75.dp, StudioPalette.CopperBorder, CircleShape)
+                .clickable(enabled = !state.busy, onClick = onPickLut)
+                .padding(horizontal = 9.dp, vertical = 2.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = when {
+                    state.lutName != null -> "更换 LUT"
+                    hasSavedLuts -> "选择 LUT"
+                    else -> "导入 CUBE"
+                },
+                color = if (state.busy) StudioPalette.InkDisabled else StudioPalette.Copper,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
         }
     }
 }
 
 @Composable
-private fun FilmstripLutCard(
+private fun CompactLutPill(
     name: String,
     selected: Boolean,
     favorite: Boolean,
     enabled: Boolean,
     onClick: () -> Unit
 ) {
-    val gradientColors = remember(name) { lutFilmGradient(name) }
-    val shape = RoundedCornerShape(13.dp)
-    Column(
+    val colors = remember(name) { lutFilmGradient(name) }
+    val shape = CircleShape
+    Row(
         modifier = Modifier
-            .width(78.dp)
+            .heightIn(min = 26.dp)
             .clip(shape)
             .background(if (selected) StudioPalette.CopperTint else StudioPalette.RecessedTrackSubtle)
             .border(
-                width = if (selected) 1.4.dp else 0.75.dp,
+                width = if (selected) 1.25.dp else 0.75.dp,
                 color = if (selected) StudioPalette.Copper else StudioPalette.Hairline,
                 shape = shape
             )
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+            .padding(start = 5.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(30.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(Brush.linearGradient(gradientColors))
-        ) {
-            if (favorite) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(3.dp)
-                        .size(13.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xA6FFFFFF)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    StarVectorIcon(filled = true, color = StudioPalette.StarGold, sizeDp = 9)
-                }
-            }
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(4.dp)
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(Color.White)
-                )
-            }
-        }
+                .size(16.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(colors))
+                .border(0.6.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+        )
         Text(
             text = name.removeSuffix(".cube").removeSuffix(".CUBE"),
             color = if (selected) StudioPalette.Copper else StudioPalette.InkPrimary,
-            fontSize = 10.sp,
+            fontSize = 10.5.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp)
+            overflow = TextOverflow.Ellipsis
         )
+        if (favorite) {
+            StarVectorIcon(filled = true, color = StudioPalette.StarGold, sizeDp = 9)
+        }
     }
 }
 
+@Composable
+internal fun FilmstripLutCard(
+    name: String, selected: Boolean, favorite: Boolean, enabled: Boolean, onClick: () -> Unit
+) {
+    val colors = remember(name) { lutFilmGradient(name) }
+    val shape = RoundedCornerShape(9.dp)
+    Column(Modifier.width(96.dp).clip(shape).selectable(selected, enabled, onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.fillMaxWidth().height(52.dp).clip(shape)
+            .border(if (selected) 2.dp else 1.dp,
+                if (selected) StudioPalette.Copper else StudioPalette.Hairline, shape)) {
+            Canvas(Modifier.fillMaxSize()) {
+                val width = size.width
+                val height = size.height
+                drawRect(Brush.linearGradient(colors))
+                for (i in 0..8) {
+                    val x = width * i / 8
+                    drawLine(Color.Black.copy(alpha = .06f + .025f*i),
+                        Offset(x - height*.35f, height), Offset(x + height*.35f, 0f), width*.091f)
+                }
+            }
+            if (favorite) Box(Modifier.align(Alignment.TopEnd).padding(4.dp)
+                .size(17.dp).background(Color(0xB4000000), CircleShape), contentAlignment = Alignment.Center) {
+                StarVectorIcon(filled = true, color = StudioPalette.StarGold, sizeDp = 11)
+            }
+            if (selected) Box(Modifier.align(Alignment.BottomStart).padding(5.dp)
+                .size(17.dp).background(StudioPalette.Copper, CircleShape), contentAlignment = Alignment.Center) {
+                CheckIcon(StudioPalette.OnSapphire)
+            }
+        }
+        Text(name.substringBeforeLast(".cube").substringBeforeLast(".CUBE"),
+            color = if (selected) StudioPalette.Copper else StudioPalette.InkPrimary,
+            fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 2.dp))
+    }
+}
 @Composable
 private fun AddLutFilmCard(
     label: String,
@@ -1188,88 +1133,173 @@ private fun AddLutFilmCard(
 }
 
 @Composable
-private fun GhostLutCard(
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    val colors = remember(label) { lutFilmGradient(label).map { it.copy(alpha = 0.35f) } }
-    val shape = RoundedCornerShape(13.dp)
-    Column(
-        modifier = Modifier
-            .width(74.dp)
-            .clip(shape)
-            .background(StudioPalette.RecessedTrackSubtle.copy(alpha = 0.65f))
-            .border(0.75.dp, StudioPalette.Hairline, shape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(30.dp)
-                .clip(RoundedCornerShape(9.dp))
-                .background(Brush.linearGradient(colors))
-        )
-        Text(
-            text = label,
-            color = StudioPalette.InkTertiary,
-            fontSize = 10.sp,
-            maxLines = 1,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-@Composable
 private fun SignalFlowSpaceStrip(
     state: EditorState,
     onInput: (Int) -> Unit,
-    onOutput: (Int) -> Unit
+    onOutput: (Int) -> Unit,
+    onPipelineVersion: (Int) -> Unit = {}
 ) {
     val enabled = state.lutName != null && !state.busy
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val ready = state.input in ColorSpaces.VALID_INPUT_IDS &&
+        state.output in ColorSpaces.VALID_OUTPUT_IDS &&
+        (state.photoName == null || state.raw || state.input == 0)
+    var expanded by rememberSaveable(state.photoName, state.lutName) { mutableStateOf(!ready) }
+    val showExpanded = expanded || !ready || state.lutName == null
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 26.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (ready && state.lutName != null) {
+                val inputName = ColorSpaces.inputShortLabel(state.input)
+                val outputName = ColorSpaces.outputShortLabel(state.output)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 24.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(StudioPalette.RecessedTrackSubtle)
+                        .border(0.75.dp, StudioPalette.Hairline, RoundedCornerShape(8.dp))
+                        .clickable(onClickLabel = if (expanded) "收起色彩空间" else "修改色彩空间") { expanded = !expanded }
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text("色彩空间", color = StudioPalette.InkTertiary, fontSize = 10.sp, maxLines = 1)
+                    Text(
+                        "$inputName → $outputName",
+                        modifier = Modifier.weight(1f),
+                        color = StudioPalette.InkPrimary,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(if (showExpanded) "▴" else "▾", color = StudioPalette.Copper, fontSize = 11.sp)
+                }
+            } else {
+                Text(
+                    text = "色彩空间",
+                    modifier = Modifier.weight(1f),
+                    color = StudioPalette.InkSecondary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 24.dp)
+                    .clip(CircleShape)
+                    .background(StudioPalette.RecessedTrack)
+                    .border(0.75.dp, StudioPalette.Hairline, CircleShape)
+                    .padding(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(1 to "v1", 2 to "v2").forEach { (ver, label) ->
+                    val selected = state.pipelineVersion == ver
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (selected) StudioPalette.ActivePillWhite else Color.Transparent)
+                            .clickable(enabled = !state.busy) { onPipelineVersion(ver) }
+                            .padding(horizontal = 9.dp, vertical = 1.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = when {
+                                state.busy -> StudioPalette.InkDisabled
+                                selected -> StudioPalette.Copper
+                                else -> StudioPalette.InkSecondary
+                            },
+                            fontSize = 10.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        }
+        if (showExpanded) {
             Column(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Text(
-                    text = "输入空间",
+                    text = "输入空间（相机 / 手机 Log 与 sRGB）",
                     color = StudioPalette.InkTertiary,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.Medium
                 )
-                SegmentedPorcelainControl(
-                    options = listOf(0 to "sRGB", 1 to "S-Log3 / S-Gamut3.Cine"),
-                    selected = state.input,
-                    enabled = enabled,
-                    onSelect = onInput,
-                    modifier = Modifier.fillMaxWidth(),
-                    pillHeight = 29.dp,
-                    fontSizeSp = 9.8f
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ColorSpaces.INPUT_SPACES.forEach { spec ->
+                        val isSelected = state.input == spec.id
+                        val chipLabel = when (spec.id) {
+                            0 -> "sRGB"
+                            1 -> "Sony S-Log3"
+                            3 -> "Canon Log 2"
+                            4 -> "Canon Log 3"
+                            5 -> "Nikon N-Log"
+                            6 -> "Fuji F-Log"
+                            7 -> "Fuji F-Log2"
+                            8 -> "Lumix V-Log"
+                            9 -> "Apple Log"
+                            else -> spec.shortLabel
+                        }
+                        val shape = RoundedCornerShape(8.dp)
+                        Box(
+                            modifier = Modifier
+                                .heightIn(min = 26.dp)
+                                .clip(shape)
+                                .background(
+                                    if (isSelected) StudioPalette.Copper.copy(alpha = 0.18f)
+                                    else StudioPalette.RecessedTrackSubtle
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (isSelected) StudioPalette.Copper else StudioPalette.Hairline,
+                                    shape = shape
+                                )
+                                .semantics { selected = isSelected }
+                                .clickable(
+                                    enabled = enabled,
+                                    role = Role.RadioButton,
+                                    onClick = { onInput(spec.id) }
+                                )
+                                .padding(horizontal = 9.dp, vertical = 3.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = chipLabel,
+                                color = when {
+                                    !enabled -> StudioPalette.InkDisabled
+                                    isSelected -> StudioPalette.InkPrimary
+                                    else -> StudioPalette.InkSecondary
+                                },
+                                fontSize = 10.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
             }
-            Text(
-                text = "→",
-                color = StudioPalette.InkTertiary,
-                fontSize = 11.sp,
-                modifier = Modifier.padding(top = 13.dp)
-            )
             Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = "输出空间",
                     color = StudioPalette.InkTertiary,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.Medium
                 )
                 SegmentedPorcelainControl(
@@ -1278,8 +1308,8 @@ private fun SignalFlowSpaceStrip(
                     enabled = enabled,
                     onSelect = onOutput,
                     modifier = Modifier.fillMaxWidth(),
-                    pillHeight = 29.dp,
-                    fontSizeSp = 9.8f
+                    pillHeight = 26.dp,
+                    fontSizeSp = 9.5f
                 )
             }
         }
@@ -1292,9 +1322,9 @@ private fun SignalFlowSpaceStrip(
             )
         }
 
-        if (state.photoName != null && !state.raw && state.input == 1) {
+        if (state.photoName != null && !state.raw && ColorSpaces.isLogInput(state.input)) {
             InlineBanner(
-                text = "此 LUT 仅适用于 RAW 显影链路；JPEG 请选择 sRGB 输入",
+                text = "此 Log LUT 仅适用于 RAW 显影链路；普通照片请选择 sRGB 输入",
                 backgroundColor = StudioPalette.StatusRoseBg,
                 textColor = StudioPalette.StatusRose
             )
@@ -1308,57 +1338,52 @@ private fun AdjustmentsDeck(
     onStrength: (Float) -> Unit,
     onExposure: (Float) -> Unit,
     onPreview: () -> Unit,
-    onPipelineVersion: (Int) -> Unit = {}
+    onToggleParamHidden: (String) -> Unit = {}
 ) {
     val sliderEnabled = state.canRender && !state.busy
-
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OpticalDialSlider(
+    var selectedKey by remember { mutableStateOf(ParamKeys.STRENGTH) }
+    val hidden = state.hiddenParams
+    val params = listOf(
+        GradingParamSpec(
+            key = ParamKeys.STRENGTH,
             label = "LUT 强度",
+            shortLabel = "强度",
             valueLabel = "${(state.strength * 100).toInt()}%",
+            compactValue = "${(state.strength * 100).toInt()}%",
             value = state.strength,
             range = 0f..1f,
+            defaultValue = 1f,
             enabled = sliderEnabled,
+            hidden = ParamKeys.STRENGTH in hidden,
+            style = SliderStyle.STANDARD,
             onChange = onStrength,
             onFinish = onPreview,
-            defaultValue = 1f,
-            style = SliderStyle.STANDARD,
-            icon = { tint -> StrengthIcon(color = tint, sizeDp = 13) }
-        )
-
-        OpticalDialSlider(
+            onToggleHidden = { onToggleParamHidden(ParamKeys.STRENGTH) },
+            icon = { tint -> StrengthIcon(color = tint, sizeDp = 12) }
+        ),
+        GradingParamSpec(
+            key = ParamKeys.EXPOSURE,
             label = "曝光",
+            shortLabel = "曝光",
             valueLabel = String.format(Locale.CHINA, "%+.1f EV", state.exposure),
+            compactValue = String.format(Locale.CHINA, "%+.1f", state.exposure),
             value = state.exposure,
             range = -4f..4f,
+            defaultValue = 0f,
             enabled = sliderEnabled,
+            hidden = ParamKeys.EXPOSURE in hidden,
+            style = SliderStyle.EXPOSURE,
             onChange = onExposure,
             onFinish = onPreview,
-            defaultValue = 0f,
-            style = SliderStyle.EXPOSURE,
-            icon = { tint -> ExposureSunIcon(color = tint, sizeDp = 13) }
+            onToggleHidden = { onToggleParamHidden(ParamKeys.EXPOSURE) },
+            icon = { tint -> ExposureSunIcon(color = tint, sizeDp = 12) }
         )
-
-        WorkbenchHairline()
-
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = "处理版本",
-                color = StudioPalette.InkSecondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium
-            )
-            SegmentedPorcelainControl(
-                options = listOf(1 to "v1 经典", 2 to "v2 进阶"),
-                selected = state.pipelineVersion,
-                enabled = !state.busy,
-                onSelect = onPipelineVersion,
-                modifier = Modifier.fillMaxWidth(),
-                pillHeight = 32.dp,
-                fontSizeSp = 11.5f
-            )
-        }
-    }
+    )
+    FocusedGradingDeck(
+        params = params,
+        selectedKey = selectedKey,
+        onSelect = { selectedKey = it }
+    )
 }
 
 @Composable
@@ -1376,267 +1401,434 @@ internal fun ToneOptionsCard(
     onGamutCompression: (Float) -> Unit = {},
     onHighlights: (Float) -> Unit = {},
     onShadows: (Float) -> Unit = {},
-    onMemoryHsl: (MemoryHslState) -> Unit = {}
+    onMemoryHsl: (MemoryHslState) -> Unit = {},
+    onToggleParamHidden: (String) -> Unit = {},
+    initialSubMode: Int = 0
 ) {
     val enabled = state.canRender && !state.busy
     val v2Enabled = enabled && state.pipelineVersion == 2
+    val hidden = state.hiddenParams
+    var subMode by remember { mutableStateOf(initialSubMode.coerceIn(0, 1)) }
+    var selectedBasicKey by remember { mutableStateOf(ParamKeys.CONTRAST) }
+    var selectedBand by remember { mutableStateOf(0) }
+    var selectedHslChannel by remember { mutableStateOf(0) }
     val activeQuickTone = QuickTone.entries.firstOrNull { mode ->
         abs(state.contrast - mode.contrast) < 0.01f && abs(state.saturation - mode.saturation) < 0.01f
+    }
+
+    val bands = listOf(
+        Triple(0, "肤色橙", Color(0xFFE08C58)),
+        Triple(1, "天空蓝", Color(0xFF4A83C8)),
+        Triple(2, "植物绿", Color(0xFF4A9E62))
+    )
+    val currentBand = when (selectedBand) {
+        0 -> state.memoryHsl.skin
+        1 -> state.memoryHsl.sky
+        else -> state.memoryHsl.foliage
+    }
+    fun updateBand(next: HslBandState) {
+        onMemoryHsl(
+            when (selectedBand) {
+                0 -> state.memoryHsl.copy(skin = next)
+                1 -> state.memoryHsl.copy(sky = next)
+                else -> state.memoryHsl.copy(foliage = next)
+            }
+        )
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(StudioPalette.WorkbenchBg),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 30.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = "色调微调",
-                modifier = Modifier.weight(1f),
-                color = StudioPalette.InkPrimary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-            PorcelainPillButton(
-                onClick = onReset,
-                enabled = enabled,
-                modifier = Modifier.heightIn(min = 31.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            Row(
+                modifier = Modifier
+                    .height(28.dp)
+                    .clip(CircleShape)
+                    .background(StudioPalette.RecessedTrack)
+                    .border(0.75.dp, StudioPalette.Hairline, CircleShape)
+                    .padding(2.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                ResetIcon(color = if (enabled) StudioPalette.InkSecondary else StudioPalette.InkDisabled)
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    text = "重置参数",
+                listOf(0 to "基础", 1 to "记忆色").forEach { (idx, title) ->
+                    val sel = subMode == idx
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (sel) StudioPalette.ActivePillWhite else Color.Transparent)
+                            .clickable { subMode = idx }
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = title,
+                            color = if (sel) StudioPalette.Copper else StudioPalette.InkSecondary,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (subMode == 0) {
+                    QuickTone.entries.forEach { mode ->
+                        val selected = mode == activeQuickTone
+                        val swatch = when (mode) {
+                            QuickTone.NATURAL -> listOf(Color(0xFF7B90A6), Color(0xFFD5C4A7))
+                            QuickTone.SOFT -> listOf(Color(0xFFBDB3A7), Color(0xFFE7DCD0))
+                            QuickTone.VIVID -> listOf(Color(0xFF3E7CB1), Color(0xFFE07D54))
+                            QuickTone.MONO -> listOf(Color(0xFF282A30), Color(0xFFC8C7C3))
+                        }
+                        Row(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) StudioPalette.CopperTint else StudioPalette.RecessedTrackSubtle)
+                                .border(
+                                    width = if (selected) 1.2.dp else 0.75.dp,
+                                    color = if (selected) StudioPalette.Copper else StudioPalette.Hairline,
+                                    shape = CircleShape
+                                )
+                                .clickable(enabled = enabled) { onQuickTone(mode) }
+                                .padding(horizontal = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Brush.linearGradient(swatch))
+                            )
+                            Text(
+                                text = mode.title,
+                                color = when {
+                                    !enabled -> StudioPalette.InkDisabled
+                                    selected -> StudioPalette.Copper
+                                    else -> StudioPalette.InkPrimary
+                                },
+                                fontSize = 10.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                } else {
+                    bands.forEach { (idx, title, swatch) ->
+                        val isSel = selectedBand == idx
+                        val bandState = when (idx) {
+                            0 -> state.memoryHsl.skin
+                            1 -> state.memoryHsl.sky
+                            else -> state.memoryHsl.foliage
+                        }
+                        Row(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .clip(CircleShape)
+                                .background(if (isSel) StudioPalette.CopperTint else StudioPalette.RecessedTrackSubtle)
+                                .border(
+                                    width = if (isSel) 1.2.dp else 0.75.dp,
+                                    color = if (isSel) StudioPalette.Copper else StudioPalette.Hairline,
+                                    shape = CircleShape
+                                )
+                                .clickable { selectedBand = idx }
+                                .padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                            )
+                            Text(
+                                text = title,
+                                color = if (isSel) StudioPalette.Copper else StudioPalette.InkPrimary,
+                                fontSize = 10.5.sp,
+                                fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1
+                            )
+                            if (!bandState.isNeutral()) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(4.dp)
+                                        .clip(CircleShape)
+                                        .background(StudioPalette.Copper)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (subMode == 0) {
+                CompactActionChip(
+                    label = "重置",
+                    enabled = enabled,
                     color = if (enabled) StudioPalette.InkPrimary else StudioPalette.InkDisabled,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Medium
+                    leading = { ResetIcon(color = if (enabled) StudioPalette.InkSecondary else StudioPalette.InkDisabled) },
+                    onClick = onReset
+                )
+            } else {
+                val bandHiddenKeys = ParamKeys.hslKeysForBand(selectedBand).filter { it in hidden }
+                val canResetBand = v2Enabled && (!currentBand.isNeutral() || bandHiddenKeys.isNotEmpty())
+                CompactActionChip(
+                    label = "重置此色",
+                    enabled = canResetBand,
+                    color = if (canResetBand) StudioPalette.Copper else StudioPalette.InkDisabled,
+                    onClick = {
+                        bandHiddenKeys.forEach { onToggleParamHidden(it) }
+                        if (!currentBand.isNeutral()) {
+                            updateBand(HslBandState())
+                        }
+                        onPreview()
+                    }
                 )
             }
         }
 
-        // 4 Visual Tone Art Cards (replaces old segmented pills)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            QuickTone.entries.forEach { mode ->
-                val selected = mode == activeQuickTone
-                val cardGradient = when (mode) {
-                    QuickTone.NATURAL -> listOf(Color(0xFF7B90A6), Color(0xFFD5C4A7))
-                    QuickTone.SOFT -> listOf(Color(0xFFBDB3A7), Color(0xFFE7DCD0))
-                    QuickTone.VIVID -> listOf(Color(0xFF3E7CB1), Color(0xFFE07D54))
-                    QuickTone.MONO -> listOf(Color(0xFF282A30), Color(0xFFC8C7C3))
+        if (subMode == 0) {
+            val basicParams = listOf(
+                GradingParamSpec(
+                    key = ParamKeys.CONTRAST,
+                    label = "对比度",
+                    valueLabel = "${(state.contrast * 100).toInt()}%",
+                    value = state.contrast,
+                    range = 0.5f..1.5f,
+                    defaultValue = 1f,
+                    enabled = enabled,
+                    hidden = ParamKeys.CONTRAST in hidden,
+                    style = SliderStyle.STANDARD,
+                    onChange = onContrast,
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(ParamKeys.CONTRAST) },
+                    icon = { tint -> ContrastDiscIcon(color = tint, sizeDp = 12) }
+                ),
+                GradingParamSpec(
+                    key = ParamKeys.SATURATION,
+                    label = "饱和度",
+                    valueLabel = "${(state.saturation * 100).toInt()}%",
+                    value = state.saturation,
+                    range = 0f..2f,
+                    defaultValue = 1f,
+                    enabled = enabled,
+                    hidden = ParamKeys.SATURATION in hidden,
+                    style = SliderStyle.SATURATION,
+                    onChange = onSaturation,
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(ParamKeys.SATURATION) },
+                    icon = { tint -> SaturationPrismIcon(color = tint, sizeDp = 12) }
+                ),
+                GradingParamSpec(
+                    key = ParamKeys.VIBRANCE,
+                    label = "自然饱和度",
+                    shortLabel = "自然饱和",
+                    valueLabel = String.format(Locale.CHINA, "%+.0f%%", state.vibrance * 100f),
+                    value = state.vibrance,
+                    range = -1f..1f,
+                    defaultValue = 0f,
+                    enabled = v2Enabled,
+                    hidden = ParamKeys.VIBRANCE in hidden,
+                    style = SliderStyle.SATURATION,
+                    onChange = onVibrance,
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(ParamKeys.VIBRANCE) },
+                    icon = { tint -> VibranceSparkIcon(color = tint, sizeDp = 12) }
+                ),
+                GradingParamSpec(
+                    key = ParamKeys.COLOR_DENSITY,
+                    label = "色彩密度",
+                    shortLabel = "密度",
+                    valueLabel = "${(state.colorDensity * 100).toInt()}%",
+                    value = state.colorDensity,
+                    range = 0f..1f,
+                    defaultValue = 0f,
+                    enabled = v2Enabled,
+                    hidden = ParamKeys.COLOR_DENSITY in hidden,
+                    style = SliderStyle.STANDARD,
+                    onChange = onColorDensity,
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(ParamKeys.COLOR_DENSITY) },
+                    icon = { tint -> ColorDensityIcon(color = tint, sizeDp = 12) }
+                ),
+                GradingParamSpec(
+                    key = ParamKeys.HIGHLIGHTS,
+                    label = "高光",
+                    valueLabel = String.format(Locale.CHINA, "%+.0f%%", state.highlights * 100f),
+                    value = state.highlights,
+                    range = -1f..1f,
+                    defaultValue = 0f,
+                    enabled = v2Enabled,
+                    hidden = ParamKeys.HIGHLIGHTS in hidden,
+                    style = SliderStyle.STANDARD,
+                    onChange = onHighlights,
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(ParamKeys.HIGHLIGHTS) },
+                    icon = { tint -> HighlightsIcon(color = tint, sizeDp = 12) }
+                ),
+                GradingParamSpec(
+                    key = ParamKeys.SHADOWS,
+                    label = "阴影",
+                    valueLabel = String.format(Locale.CHINA, "%+.0f%%", state.shadows * 100f),
+                    value = state.shadows,
+                    range = -1f..1f,
+                    defaultValue = 0f,
+                    enabled = v2Enabled,
+                    hidden = ParamKeys.SHADOWS in hidden,
+                    style = SliderStyle.STANDARD,
+                    onChange = onShadows,
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(ParamKeys.SHADOWS) },
+                    icon = { tint -> ShadowsIcon(color = tint, sizeDp = 12) }
+                ),
+                GradingParamSpec(
+                    key = ParamKeys.HIGHLIGHT_ROLLOFF,
+                    label = "高光柔降",
+                    shortLabel = "柔降",
+                    valueLabel = "${(state.highlightRolloff * 100).toInt()}%",
+                    value = state.highlightRolloff,
+                    range = 0f..1f,
+                    defaultValue = 0.35f,
+                    enabled = v2Enabled,
+                    hidden = ParamKeys.HIGHLIGHT_ROLLOFF in hidden,
+                    style = SliderStyle.STANDARD,
+                    onChange = onHighlightRolloff,
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(ParamKeys.HIGHLIGHT_ROLLOFF) },
+                    icon = { tint -> HighlightsIcon(color = tint, sizeDp = 12) }
+                ),
+                GradingParamSpec(
+                    key = ParamKeys.GAMUT_COMPRESSION,
+                    label = "色域保护",
+                    shortLabel = "色域",
+                    valueLabel = "${(state.gamutCompression * 100).toInt()}%",
+                    value = state.gamutCompression,
+                    range = 0f..1f,
+                    defaultValue = 1f,
+                    enabled = v2Enabled,
+                    hidden = ParamKeys.GAMUT_COMPRESSION in hidden,
+                    style = SliderStyle.SATURATION,
+                    onChange = onGamutCompression,
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(ParamKeys.GAMUT_COMPRESSION) },
+                    icon = { tint -> SaturationPrismIcon(color = tint, sizeDp = 12) }
+                )
+            )
+            FocusedGradingDeck(
+                params = basicParams,
+                selectedKey = selectedBasicKey,
+                onSelect = { selectedBasicKey = it }
+            )
+        } else {
+            val hueKey = when (selectedBand) { 0 -> ParamKeys.HSL_SKIN_HUE; 1 -> ParamKeys.HSL_SKY_HUE; else -> ParamKeys.HSL_FOLIAGE_HUE }
+            val satKey = when (selectedBand) { 0 -> ParamKeys.HSL_SKIN_SAT; 1 -> ParamKeys.HSL_SKY_SAT; else -> ParamKeys.HSL_FOLIAGE_SAT }
+            val lumKey = when (selectedBand) { 0 -> ParamKeys.HSL_SKIN_LUM; 1 -> ParamKeys.HSL_SKY_LUM; else -> ParamKeys.HSL_FOLIAGE_LUM }
+            val hslParams = listOf(
+                GradingParamSpec(
+                    key = hueKey,
+                    label = "色相",
+                    valueLabel = String.format(Locale.CHINA, "%+.0f°", currentBand.hue * 25f),
+                    value = currentBand.hue,
+                    range = -1f..1f,
+                    defaultValue = 0f,
+                    enabled = v2Enabled,
+                    hidden = hueKey in hidden,
+                    style = SliderStyle.STANDARD,
+                    onChange = { updateBand(currentBand.copy(hue = it)) },
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(hueKey) }
+                ),
+                GradingParamSpec(
+                    key = satKey,
+                    label = "饱和度",
+                    valueLabel = String.format(Locale.CHINA, "%+.0f%%", currentBand.saturation * 100f),
+                    value = currentBand.saturation,
+                    range = -1f..1f,
+                    defaultValue = 0f,
+                    enabled = v2Enabled,
+                    hidden = satKey in hidden,
+                    style = SliderStyle.SATURATION,
+                    onChange = { updateBand(currentBand.copy(saturation = it)) },
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(satKey) }
+                ),
+                GradingParamSpec(
+                    key = lumKey,
+                    label = "明度",
+                    valueLabel = String.format(Locale.CHINA, "%+.0f%%", currentBand.luminance * 100f),
+                    value = currentBand.luminance,
+                    range = -1f..1f,
+                    defaultValue = 0f,
+                    enabled = v2Enabled,
+                    hidden = lumKey in hidden,
+                    style = SliderStyle.STANDARD,
+                    onChange = { updateBand(currentBand.copy(luminance = it)) },
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(lumKey) }
+                )
+            )
+            val activeHslKey = hslParams.getOrNull(selectedHslChannel)?.key ?: hueKey
+            FocusedGradingDeck(
+                params = hslParams,
+                selectedKey = activeHslKey,
+                onSelect = { key ->
+                    val idx = hslParams.indexOfFirst { it.key == key }
+                    if (idx >= 0) selectedHslChannel = idx
                 }
-                val shape = RoundedCornerShape(14.dp)
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(shape)
-                        .background(if (selected) StudioPalette.CopperTint else StudioPalette.RecessedTrackSubtle)
-                        .border(
-                            width = if (selected) 1.35.dp else 0.75.dp,
-                            color = if (selected) StudioPalette.Copper else StudioPalette.Hairline,
-                            shape = shape
-                        )
-                        .clickable(enabled = enabled) { onQuickTone(mode) }
-                        .padding(5.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(26.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Brush.linearGradient(cardGradient))
-                    )
-                    Text(
-                        text = mode.title,
-                        color = when {
-                            !enabled -> StudioPalette.InkDisabled
-                            selected -> StudioPalette.Copper
-                            else -> StudioPalette.InkPrimary
-                        },
-                        fontSize = 11.5.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        maxLines = 1
-                    )
-                }
-            }
+            )
         }
-
-        WorkbenchHairline()
-
-        OpticalDialSlider(
-            label = "对比度",
-            valueLabel = "${(state.contrast * 100).toInt()}%",
-            value = state.contrast,
-            range = 0.5f..1.5f,
-            enabled = enabled,
-            onChange = onContrast,
-            onFinish = onPreview,
-            defaultValue = 1f,
-            style = SliderStyle.STANDARD,
-            icon = { tint -> ContrastDiscIcon(color = tint, sizeDp = 13) }
-        )
-
-        OpticalDialSlider(
-            label = "饱和度",
-            valueLabel = "${(state.saturation * 100).toInt()}%",
-            value = state.saturation,
-            range = 0f..2f,
-            enabled = enabled,
-            onChange = onSaturation,
-            onFinish = onPreview,
-            defaultValue = 1f,
-            style = SliderStyle.SATURATION,
-            icon = { tint -> SaturationPrismIcon(color = tint, sizeDp = 13) }
-        )
-
-        OpticalDialSlider(
-            label = "自然饱和度",
-            valueLabel = String.format(Locale.CHINA, "%+.0f%%", state.vibrance * 100f),
-            value = state.vibrance,
-            range = -1f..1f,
-            enabled = v2Enabled,
-            onChange = onVibrance,
-            onFinish = onPreview,
-            defaultValue = 0f,
-            style = SliderStyle.SATURATION,
-            icon = { tint -> VibranceSparkIcon(color = tint, sizeDp = 13) }
-        )
-
-        OpticalDialSlider(
-            label = "色彩密度",
-            valueLabel = "${(state.colorDensity * 100).toInt()}%",
-            value = state.colorDensity,
-            range = 0f..1f,
-            enabled = v2Enabled,
-            onChange = onColorDensity,
-            onFinish = onPreview,
-            defaultValue = 0f,
-            style = SliderStyle.STANDARD,
-            icon = { tint -> ColorDensityIcon(color = tint, sizeDp = 13) }
-        )
-
-        WorkbenchHairline()
-
-        Text(
-            text = "宽容度与光影",
-            color = StudioPalette.InkPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold
-        )
-
-        OpticalDialSlider(
-            label = "高光",
-            valueLabel = String.format(Locale.CHINA, "%+.0f%%", state.highlights * 100f),
-            value = state.highlights,
-            range = -1f..1f,
-            enabled = v2Enabled,
-            onChange = onHighlights,
-            onFinish = onPreview,
-            defaultValue = 0f,
-            style = SliderStyle.STANDARD,
-            icon = { tint -> HighlightsIcon(color = tint, sizeDp = 13) }
-        )
-
-        OpticalDialSlider(
-            label = "阴影",
-            valueLabel = String.format(Locale.CHINA, "%+.0f%%", state.shadows * 100f),
-            value = state.shadows,
-            range = -1f..1f,
-            enabled = v2Enabled,
-            onChange = onShadows,
-            onFinish = onPreview,
-            defaultValue = 0f,
-            style = SliderStyle.STANDARD,
-            icon = { tint -> ShadowsIcon(color = tint, sizeDp = 13) }
-        )
-
-        OpticalDialSlider(
-            label = "高光柔降",
-            valueLabel = "${(state.highlightRolloff * 100).toInt()}%",
-            value = state.highlightRolloff,
-            range = 0f..1f,
-            enabled = v2Enabled,
-            onChange = onHighlightRolloff,
-            onFinish = onPreview,
-            defaultValue = 0.35f,
-            style = SliderStyle.STANDARD,
-            icon = { tint -> HighlightsIcon(color = tint, sizeDp = 13) }
-        )
-
-        OpticalDialSlider(
-            label = "色域保护",
-            valueLabel = "${(state.gamutCompression * 100).toInt()}%",
-            value = state.gamutCompression,
-            range = 0f..1f,
-            enabled = v2Enabled,
-            onChange = onGamutCompression,
-            onFinish = onPreview,
-            defaultValue = 1f,
-            style = SliderStyle.SATURATION,
-            icon = { tint -> SaturationPrismIcon(color = tint, sizeDp = 13) }
-        )
-
-        WorkbenchHairline()
-
-        MemoryHslSection(
-            hsl = state.memoryHsl,
-            enabled = v2Enabled,
-            onChange = onMemoryHsl,
-            onFinish = onPreview
-        )
 
         if (state.pipelineVersion != 2) {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = StudioPalette.RecessedTrackSubtle,
-                shape = RoundedCornerShape(11.dp),
+                shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(0.75.dp, StudioPalette.Hairline)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "当前为 v1 经典引擎；切换 v2 进阶可启用 S 曲线与自然饱和度/色彩密度。",
+                        text = "v1 经典模式下仅对比度/饱和度可用，切至 v2 开启全部色调与记忆色。",
                         modifier = Modifier.weight(1f),
                         color = StudioPalette.InkSecondary,
-                        fontSize = 10.5.sp,
-                        lineHeight = 14.5.sp
+                        fontSize = 10.sp,
+                        lineHeight = 13.5.sp
                     )
                     PorcelainPillButton(
                         onClick = { onPipelineVersion(2) },
                         enabled = !state.busy,
                         emphasized = true,
-                        modifier = Modifier.heightIn(min = 28.dp),
-                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 3.dp)
+                        modifier = Modifier.heightIn(min = 24.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = "切至 v2",
                             color = if (!state.busy) StudioPalette.Copper else StudioPalette.InkDisabled,
-                            fontSize = 10.5.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
             }
         }
-
-        Text(
-            text = "v2 进阶采用胶片 S 曲线与 OKLab 色彩（自然饱和度保护肤色、色彩密度增强胶片厚重感）；重置保留文件、色彩空间、处理版本与导出质量。",
-            color = StudioPalette.InkTertiary,
-            fontSize = 10.5.sp,
-            lineHeight = 15.sp
-        )
     }
 }
 
@@ -1646,26 +1838,29 @@ internal fun RawWhiteBalanceCard(
     onManualWhiteBalance: (Boolean) -> Unit,
     onTemperature: (Float) -> Unit,
     onTint: (Float) -> Unit,
-    onPreview: () -> Unit
+    onPreview: () -> Unit,
+    onToggleParamHidden: (String) -> Unit = {}
 ) {
     val controlsEnabled = state.canRender && !state.busy
+    var selectedKey by remember { mutableStateOf(ParamKeys.WB_TEMPERATURE) }
+    val hidden = state.hiddenParams
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(StudioPalette.WorkbenchBg),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 38.dp),
+                .heightIn(min = 34.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
+                    .size(26.dp)
                     .clip(CircleShape)
                     .background(if (state.manualWhiteBalance) StudioPalette.CopperTint else StudioPalette.RecessedTrackSubtle)
                     .border(0.75.dp, if (state.manualWhiteBalance) StudioPalette.CopperBorder else StudioPalette.Hairline, CircleShape),
@@ -1673,14 +1868,14 @@ internal fun RawWhiteBalanceCard(
             ) {
                 TemperatureIcon(
                     color = if (state.manualWhiteBalance) StudioPalette.Copper else StudioPalette.InkSecondary,
-                    sizeDp = 13
+                    sizeDp = 12
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = if (state.raw) "RAW 白平衡" else "白平衡",
                     color = StudioPalette.InkPrimary,
-                    fontSize = 14.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
@@ -1691,61 +1886,88 @@ internal fun RawWhiteBalanceCard(
                         else -> "保持原片白平衡"
                     },
                     color = StudioPalette.InkSecondary,
-                    fontSize = 11.5.sp
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
-            Switch(
-                checked = state.manualWhiteBalance,
-                onCheckedChange = onManualWhiteBalance,
-                enabled = controlsEnabled,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = StudioPalette.Copper,
-                    checkedBorderColor = StudioPalette.Copper,
-                    uncheckedThumbColor = Color.White,
-                    uncheckedTrackColor = StudioPalette.RecessedTrack,
-                    uncheckedBorderColor = StudioPalette.HairlineStrong,
-                    disabledCheckedThumbColor = StudioPalette.BackgroundBase,
-                    disabledCheckedTrackColor = StudioPalette.InkDisabled,
-                    disabledUncheckedThumbColor = StudioPalette.BackgroundBase,
-                    disabledUncheckedTrackColor = StudioPalette.RecessedTrackSubtle,
-                    disabledUncheckedBorderColor = StudioPalette.Hairline
+            Box(
+                modifier = Modifier.size(width = 40.dp, height = 28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Switch(
+                    checked = state.manualWhiteBalance,
+                    onCheckedChange = onManualWhiteBalance,
+                    enabled = controlsEnabled,
+                    modifier = Modifier.graphicsLayer { scaleX = 0.78f; scaleY = 0.78f },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = StudioPalette.Copper,
+                        checkedBorderColor = StudioPalette.Copper,
+                        uncheckedThumbColor = Color.White,
+                        uncheckedTrackColor = StudioPalette.RecessedTrack,
+                        uncheckedBorderColor = StudioPalette.HairlineStrong,
+                        disabledCheckedThumbColor = StudioPalette.BackgroundBase,
+                        disabledCheckedTrackColor = StudioPalette.InkDisabled,
+                        disabledUncheckedThumbColor = StudioPalette.BackgroundBase,
+                        disabledUncheckedTrackColor = StudioPalette.RecessedTrackSubtle,
+                        disabledUncheckedBorderColor = StudioPalette.Hairline
+                    )
                 )
-            )
+            }
         }
 
         if (state.manualWhiteBalance) {
-            WorkbenchHairline()
-            OpticalDialSlider(
-                label = "色温",
-                valueLabel = "${state.temperature.toInt()} K",
-                value = state.temperature,
-                range = 2000f..10000f,
-                enabled = controlsEnabled,
-                onChange = onTemperature,
-                onFinish = onPreview,
-                defaultValue = if (state.raw) 5500f else 6500f,
-                style = SliderStyle.TEMPERATURE,
-                icon = { tint -> TemperatureIcon(color = tint, sizeDp = 13) }
+            val wbParams = listOf(
+                GradingParamSpec(
+                    key = ParamKeys.WB_TEMPERATURE,
+                    label = "色温",
+                    valueLabel = "${state.temperature.toInt()} K",
+                    compactValue = "${state.temperature.toInt()}K",
+                    value = state.temperature,
+                    range = 2000f..10000f,
+                    defaultValue = if (state.raw) 5500f else 6500f,
+                    enabled = controlsEnabled,
+                    hidden = ParamKeys.WB_TEMPERATURE in hidden,
+                    style = SliderStyle.TEMPERATURE,
+                    onChange = onTemperature,
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(ParamKeys.WB_TEMPERATURE) },
+                    icon = { tint -> TemperatureIcon(color = tint, sizeDp = 12) }
+                ),
+                GradingParamSpec(
+                    key = ParamKeys.WB_TINT,
+                    label = "色调",
+                    valueLabel = String.format(Locale.CHINA, "%+.0f", state.tint),
+                    value = state.tint,
+                    range = -100f..100f,
+                    defaultValue = 0f,
+                    enabled = controlsEnabled,
+                    hidden = ParamKeys.WB_TINT in hidden,
+                    style = SliderStyle.TINT,
+                    onChange = onTint,
+                    onFinish = onPreview,
+                    onToggleHidden = { onToggleParamHidden(ParamKeys.WB_TINT) },
+                    icon = { tint -> TintDropletIcon(color = tint, sizeDp = 12) }
+                )
             )
-            OpticalDialSlider(
-                label = "色调",
-                valueLabel = String.format(Locale.CHINA, "%+.0f", state.tint),
-                value = state.tint,
-                range = -100f..100f,
-                enabled = controlsEnabled,
-                onChange = onTint,
-                onFinish = onPreview,
-                defaultValue = 0f,
-                style = SliderStyle.TINT,
-                icon = { tint -> TintDropletIcon(color = tint, sizeDp = 13) }
+            FocusedGradingDeck(
+                params = wbParams,
+                selectedKey = selectedKey,
+                onSelect = { selectedKey = it }
             )
         }
     }
 }
 
 @Composable
-internal fun ExportOptionsCard(state: EditorState, onQuality: (Int) -> Unit) {
+internal fun ExportOptionsCard(
+    state: EditorState,
+    onQuality: (Int) -> Unit,
+    savedPhotoCount: Int = 0,
+    batchExportRunning: Boolean = false,
+    onOpenBatchExport: (() -> Unit)? = null
+) {
     val qualityOptions = listOf(95 to "标准 · 95", 98 to "精细 · 98", 100 to "最高 · 100")
     val enabled = !state.busy
 
@@ -1908,8 +2130,54 @@ internal fun ExportOptionsCard(state: EditorState, onQuality: (Int) -> Unit) {
             }
         }
 
+        if (onOpenBatchExport != null && savedPhotoCount > 0) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = StudioPalette.RecessedTrackSubtle,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(0.75.dp, StudioPalette.CopperBorder)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 11.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "批量套用与批量导出",
+                            color = StudioPalette.InkPrimary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "把当前 LUT 与调色参数一键应用到照片库中多张照片（共 $savedPhotoCount 张）",
+                            color = StudioPalette.InkSecondary,
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.5.sp
+                        )
+                    }
+                    PorcelainPillButton(
+                        onClick = onOpenBatchExport,
+                        enabled = !state.busy && state.lutName != null && state.input != null && state.output != null,
+                        emphasized = true,
+                        modifier = Modifier.heightIn(min = 32.dp),
+                        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            text = if (batchExportRunning) "查看进度" else "批量导出",
+                            color = if (!state.busy && state.lutName != null) StudioPalette.Copper else StudioPalette.InkDisabled,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
         Text(
-            text = "成片保存到系统相册 Pictures/SonyLUTStudio；已导入 LUT 继续保存在 App 文件库。",
+            text = "成片保存到系统相册 Pictures/LumenLUT；已导入 LUT 继续保存在 App 文件库。",
             color = StudioPalette.InkTertiary,
             fontSize = 10.5.sp,
             lineHeight = 15.sp
@@ -2101,32 +2369,74 @@ internal fun OpticalDialSlider(
     onFinish: () -> Unit,
     defaultValue: Float? = null,
     style: SliderStyle = SliderStyle.STANDARD,
-    icon: (@Composable (Color) -> Unit)? = null
+    icon: (@Composable (Color) -> Unit)? = null,
+    hidden: Boolean = false,
+    onToggleHidden: (() -> Unit)? = null,
+    compact: Boolean = false
 ) {
     val span = (range.endInclusive - range.start).coerceAtLeast(1e-5f)
     val fraction = ((value - range.start) / span).coerceIn(0f, 1f)
     val defaultFraction = defaultValue?.let { ((it - range.start) / span).coerceIn(0f, 1f) }
     val modified = defaultValue != null && abs(value - defaultValue) > span * 0.005f
+    val visualActive = enabled && !hidden
 
     val latestOnChange by rememberUpdatedState(onChange)
     val latestOnFinish by rememberUpdatedState(onFinish)
 
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(if (compact) 1.dp else 2.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (icon != null) {
-                icon(if (enabled) StudioPalette.InkSecondary else StudioPalette.InkDisabled)
+                icon(
+                    when {
+                        !enabled -> StudioPalette.InkDisabled
+                        hidden -> StudioPalette.InkTertiary
+                        else -> StudioPalette.InkSecondary
+                    }
+                )
             }
             Text(
                 text = label,
-                modifier = Modifier.weight(1f),
-                color = if (enabled) StudioPalette.InkPrimary else StudioPalette.InkDisabled,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium
+                color = when {
+                    !enabled -> StudioPalette.InkDisabled
+                    hidden -> StudioPalette.InkTertiary
+                    else -> StudioPalette.InkPrimary
+                },
+                fontSize = if (compact) 12.sp else 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textDecoration = if (hidden) TextDecoration.LineThrough else TextDecoration.None
             )
+            if (onToggleHidden != null) {
+                ParameterEyeToggleButton(
+                    label = label,
+                    hidden = hidden,
+                    enabled = enabled,
+                    compact = false,
+                    onClick = onToggleHidden
+                )
+            }
+            if (hidden) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(StudioPalette.StatusRoseBg)
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = "已隐藏",
+                        color = StudioPalette.StatusRose,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
             Surface(
                 modifier = Modifier
                     .clip(CircleShape)
@@ -2138,25 +2448,37 @@ internal fun OpticalDialSlider(
                             }
                         } else Modifier
                     ),
-                color = if (modified && enabled) StudioPalette.CopperTint else StudioPalette.RecessedTrackSubtle,
+                color = when {
+                    hidden -> StudioPalette.RecessedTrackSubtle
+                    modified && enabled -> StudioPalette.CopperTint
+                    else -> StudioPalette.RecessedTrackSubtle
+                },
                 shape = CircleShape,
                 border = BorderStroke(
                     width = 0.75.dp,
-                    color = if (modified && enabled) StudioPalette.CopperBorder else StudioPalette.Hairline
+                    color = when {
+                        hidden -> StudioPalette.StatusRose.copy(alpha = 0.35f)
+                        modified && enabled -> StudioPalette.CopperBorder
+                        else -> StudioPalette.Hairline
+                    }
                 )
             ) {
                 Text(
                     text = valueLabel,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier
+                        .padding(horizontal = 8.dp, vertical = if (compact) 1.5.dp else 2.dp)
+                        .alpha(if (hidden) 0.7f else 1f),
                     color = when {
                         !enabled -> StudioPalette.InkDisabled
+                        hidden -> StudioPalette.InkTertiary
                         modified -> StudioPalette.Copper
                         else -> StudioPalette.InkSecondary
                     },
                     style = TextStyle(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        fontFeatureSettings = "tnum"
+                        fontFeatureSettings = "tnum",
+                        textDecoration = if (hidden) TextDecoration.LineThrough else TextDecoration.None
                     )
                 )
             }
@@ -2166,7 +2488,8 @@ internal fun OpticalDialSlider(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 40.dp)
+                .heightIn(min = if (compact) 28.dp else 40.dp)
+                .alpha(if (hidden) 0.58f else 1f)
                 .semantics { contentDescription = label }
                 .pointerInput(enabled, range, defaultValue) {
                     if (!enabled) return@pointerInput
@@ -2197,19 +2520,18 @@ internal fun OpticalDialSlider(
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(28.dp)
+                    .height(if (compact) 21.dp else 28.dp)
             ) {
-                val paddleW = 12.dp.toPx()
-                val paddleH = 21.dp.toPx()
-                val padX = paddleW / 2f + 2.dp.toPx()
+                val paddleW = 8.dp.toPx()
+                val paddleH = if (compact) 18.dp.toPx() else 21.dp.toPx()
+                val padX = 8.dp.toPx()
                 val usableW = (size.width - padX * 2).coerceAtLeast(1f)
                 val centerY = size.height / 2f
                 val thumbX = padX + usableW * fraction
 
-                // 1) Precision 36-step architectural optical scale ticks
-                val tickCount = 36
-                val baseTickHalf = 2.6.dp.toPx()
-                val majorTickHalf = 4.6.dp.toPx()
+                val tickCount = 48
+                val baseTickHalf = if (compact) 2.8.dp.toPx() else 3.6.dp.toPx()
+                val majorTickHalf = if (compact) 4.8.dp.toPx() else 6.dp.toPx()
                 val fillStart = if (defaultFraction != null) padX + usableW * defaultFraction else padX
                 val activeLeft = minOf(fillStart, thumbX)
                 val activeRight = maxOf(fillStart, thumbX)
@@ -2218,15 +2540,15 @@ internal fun OpticalDialSlider(
                     val t = i / tickCount.toFloat()
                     val x = padX + usableW * t
                     val isEnd = i == 0 || i == tickCount
-                    val isMajor = i % 9 == 0
-                    val inActive = enabled && x >= activeLeft - 1f && x <= activeRight + 1f
+                    val isMajor = i % 6 == 0
+                    val inActive = visualActive && x >= activeLeft - 1f && x <= activeRight + 1f
                     val tickHalf = if (isEnd || isMajor) majorTickHalf else baseTickHalf
                     val tickColor = when {
-                        !enabled -> Color(0xFFDAD7CF)
+                        !visualActive -> Color(0xFF343A42)
                         inActive && (style == SliderStyle.STANDARD || style == SliderStyle.EXPOSURE) ->
                             StudioPalette.Copper.copy(alpha = 0.55f)
-                        isEnd || isMajor -> Color(0xFFB0ACA2)
-                        else -> Color(0xFFCFCCC4)
+                        isEnd || isMajor -> Color(0xFF828893)
+                        else -> Color(0xFF4F5864)
                     }
                     drawLine(
                         color = tickColor,
@@ -2237,14 +2559,13 @@ internal fun OpticalDialSlider(
                     )
                 }
 
-                // 2) Optical spectrum-aware recessed rail
-                val trackH = 3.2.dp.toPx()
+                val trackH = 2.dp.toPx()
                 when (style) {
                     SliderStyle.TEMPERATURE -> {
                         drawRoundRect(
                             brush = Brush.horizontalGradient(
-                                colors = if (enabled) listOf(Color(0xFF69A4F2), Color(0xFFE6E2DA), Color(0xFFF09B4B))
-                                else listOf(Color(0xFFDAD7CF), Color(0xFFDAD7CF)),
+                                colors = if (visualActive) listOf(Color(0xFF69A4F2), Color(0xFFE6E2DA), Color(0xFFF09B4B))
+                                else listOf(Color(0xFF343A42), Color(0xFF343A42)),
                                 startX = padX,
                                 endX = padX + usableW
                             ),
@@ -2256,8 +2577,8 @@ internal fun OpticalDialSlider(
                     SliderStyle.TINT -> {
                         drawRoundRect(
                             brush = Brush.horizontalGradient(
-                                colors = if (enabled) listOf(Color(0xFF54C293), Color(0xFFE6E2DA), Color(0xFFDC6CA6))
-                                else listOf(Color(0xFFDAD7CF), Color(0xFFDAD7CF)),
+                                colors = if (visualActive) listOf(Color(0xFF54C293), Color(0xFFE6E2DA), Color(0xFFDC6CA6))
+                                else listOf(Color(0xFF343A42), Color(0xFF343A42)),
                                 startX = padX,
                                 endX = padX + usableW
                             ),
@@ -2269,8 +2590,8 @@ internal fun OpticalDialSlider(
                     SliderStyle.EXPOSURE -> {
                         drawRoundRect(
                             brush = Brush.horizontalGradient(
-                                colors = if (enabled) listOf(Color(0xFF9498A3), Color(0xFFE2DFD8), Color(0xFFF5EBDC))
-                                else listOf(Color(0xFFE5E2DA), Color(0xFFE5E2DA)),
+                                colors = if (visualActive) listOf(Color(0xFF9498A3), Color(0xFFE2DFD8), Color(0xFFF5EBDC))
+                                else listOf(Color(0xFF313741), Color(0xFF313741)),
                                 startX = padX,
                                 endX = padX + usableW
                             ),
@@ -2280,7 +2601,7 @@ internal fun OpticalDialSlider(
                         )
                         if (activeRight - activeLeft > 0.5f) {
                             drawRoundRect(
-                                color = if (enabled) StudioPalette.Copper else StudioPalette.InkDisabled,
+                                color = if (visualActive) StudioPalette.Copper else StudioPalette.InkDisabled,
                                 topLeft = Offset(activeLeft, centerY - trackH / 2f),
                                 size = Size(activeRight - activeLeft, trackH),
                                 cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
@@ -2290,8 +2611,8 @@ internal fun OpticalDialSlider(
                     SliderStyle.SATURATION -> {
                         drawRoundRect(
                             brush = Brush.horizontalGradient(
-                                colors = if (enabled) listOf(Color(0xFFCBC8C0), Color(0xFFE0DDD5), Color(0xFFEAB396))
-                                else listOf(Color(0xFFE5E2DA), Color(0xFFE5E2DA)),
+                                colors = if (visualActive) listOf(Color(0xFF414852), Color(0xFF68717B), Color(0xFFB67452))
+                                else listOf(Color(0xFF313741), Color(0xFF313741)),
                                 startX = padX,
                                 endX = padX + usableW
                             ),
@@ -2301,7 +2622,7 @@ internal fun OpticalDialSlider(
                         )
                         if (activeRight - activeLeft > 0.5f) {
                             drawRoundRect(
-                                color = if (enabled) StudioPalette.Copper else StudioPalette.InkDisabled,
+                                color = if (visualActive) StudioPalette.Copper else StudioPalette.InkDisabled,
                                 topLeft = Offset(activeLeft, centerY - trackH / 2f),
                                 size = Size(activeRight - activeLeft, trackH),
                                 cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
@@ -2310,14 +2631,14 @@ internal fun OpticalDialSlider(
                     }
                     SliderStyle.STANDARD -> {
                         drawRoundRect(
-                            color = if (enabled) Color(0xFFDFDCD4) else Color(0xFFE5E2DA),
+                            color = if (visualActive) Color(0xFF353C46) else Color(0xFF313741),
                             topLeft = Offset(padX, centerY - trackH / 2f),
                             size = Size(usableW, trackH),
                             cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
                         )
                         if (activeRight - activeLeft > 0.5f) {
                             drawRoundRect(
-                                color = if (enabled) StudioPalette.Copper else StudioPalette.InkDisabled,
+                                color = if (visualActive) StudioPalette.Copper else StudioPalette.InkDisabled,
                                 topLeft = Offset(activeLeft, centerY - trackH / 2f),
                                 size = Size(activeRight - activeLeft, trackH),
                                 cornerRadius = CornerRadius(trackH / 2f, trackH / 2f)
@@ -2326,11 +2647,10 @@ internal fun OpticalDialSlider(
                     }
                 }
 
-                // 3) Center neutral reference notch
                 if (defaultFraction != null) {
                     val detentX = padX + usableW * defaultFraction
                     drawLine(
-                        color = if (enabled) StudioPalette.InkSecondary else StudioPalette.InkDisabled,
+                        color = if (visualActive) StudioPalette.InkSecondary else StudioPalette.InkDisabled,
                         start = Offset(detentX, centerY - 6.5.dp.toPx()),
                         end = Offset(detentX, centerY + 6.5.dp.toPx()),
                         strokeWidth = 1.5.dp.toPx(),
@@ -2338,7 +2658,6 @@ internal fun OpticalDialSlider(
                     )
                 }
 
-                // 4) Tactile Vertical Frosted-Porcelain Optical Paddle with Copper Needle
                 val paddleCorner = CornerRadius(4.5.dp.toPx(), 4.5.dp.toPx())
                 drawRoundRect(
                     color = Color(0x24121418),
@@ -2347,26 +2666,25 @@ internal fun OpticalDialSlider(
                     cornerRadius = paddleCorner
                 )
                 drawRoundRect(
-                    color = if (enabled) Color.White else Color(0xFFF3F1EC),
+                    color = if (visualActive) Color.White else Color(0xFF4A5159),
                     topLeft = Offset(thumbX - paddleW / 2f, centerY - paddleH / 2f),
                     size = Size(paddleW, paddleH),
                     cornerRadius = paddleCorner
                 )
                 drawRoundRect(
                     color = when {
-                        !enabled -> Color(0xFFD2CFC7)
+                        !visualActive -> Color(0xFF505863)
                         modified -> StudioPalette.Copper.copy(alpha = 0.85f)
-                        else -> Color(0xFFC2BEB4)
+                        else -> Color(0xFFDDE2E8)
                     },
                     topLeft = Offset(thumbX - paddleW / 2f, centerY - paddleH / 2f),
                     size = Size(paddleW, paddleH),
                     cornerRadius = paddleCorner,
                     style = Stroke(width = 1.1.dp.toPx())
                 )
-                // Central optical alignment needle inside the paddle
                 drawLine(
                     color = when {
-                        !enabled -> StudioPalette.InkDisabled
+                        !visualActive -> StudioPalette.InkDisabled
                         modified -> StudioPalette.Copper
                         else -> StudioPalette.InkSecondary
                     },
@@ -2418,8 +2736,8 @@ private fun StudioBottomBar(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2489,8 +2807,8 @@ private fun StudioBottomBar(
                         emphasized = highlightPreview,
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 40.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 7.dp)
+                            .heightIn(min = 36.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         RefreshIcon(
                             color = when {
@@ -2514,30 +2832,23 @@ private fun StudioBottomBar(
                         )
                     }
 
+                    val canSave = state.canRender && !state.busy
+                    val heroInk = if (canSave) StudioPalette.OnSapphire else StudioPalette.InkDisabled
                     SapphireHeroButton(
                         onClick = onSave,
-                        enabled = state.canRender && !state.busy,
+                        enabled = canSave,
                         modifier = Modifier
                             .weight(1.32f)
-                            .heightIn(min = 42.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            .heightIn(min = 36.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(if (state.canRender && !state.busy) StudioPalette.CopperSoft else StudioPalette.InkDisabled)
-                        )
-                        Spacer(Modifier.width(7.dp))
-                        ExportIcon(
-                            color = if (state.canRender && !state.busy) Color.White else StudioPalette.InkDisabled
-                        )
+                        ExportIcon(color = heroInk)
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = "保存全尺寸",
-                            color = if (state.canRender && !state.busy) Color.White else StudioPalette.InkDisabled,
+                            color = heroInk,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -2557,31 +2868,6 @@ private fun statusDotColor(status: String, busy: Boolean, previewStale: Boolean)
         else -> StudioPalette.InkTertiary
     }
 }
-
-@Composable
-private fun FormatBadge(isRaw: Boolean) {
-    val label = if (isRaw) "RAW" else "JPEG"
-    val badgeShape = RoundedCornerShape(5.dp)
-    Box(
-        modifier = Modifier
-            .clip(badgeShape)
-            .background(if (isRaw) StudioPalette.RawBadgeBg else StudioPalette.RecessedTrackSubtle)
-            .border(0.75.dp, if (isRaw) StudioPalette.RawBadgeBorder else StudioPalette.Hairline, badgeShape)
-            .padding(horizontal = 5.dp, vertical = 1.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = label,
-            color = if (isRaw) StudioPalette.RawBadgeInk else StudioPalette.InkSecondary,
-            fontSize = 9.5.sp,
-            lineHeight = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.4.sp
-        )
-    }
-}
-
-// --- Custom Minimal Vector Icons (zero external icon-pack dependency) ---
 
 @Composable
 internal fun PhotoIcon(color: Color, sizeDp: Int = 15) {
@@ -2723,7 +3009,7 @@ private fun ExportIcon(color: Color, sizeDp: Int = 14) {
 }
 
 @Composable
-private fun CheckIcon(color: Color) {
+internal fun CheckIcon(color: Color) {
     Canvas(modifier = Modifier.size(14.dp)) {
         val w = size.width
         val h = size.height

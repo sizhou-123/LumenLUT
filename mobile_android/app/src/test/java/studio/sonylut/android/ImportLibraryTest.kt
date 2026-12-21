@@ -115,4 +115,24 @@ class ImportLibraryTest {
         assertEquals(1f, session.strength, 0f); assertEquals(4f, session.exposure, 0f)
         assertEquals(5500f, session.temperature, 0f); assertEquals(-100f, session.tint, 0f)
     }
+
+    @Test fun numericRawExtensionsAndNewLogSpacesPersist() = withLibrary { root, cache ->
+        val library = ImportLibrary(root)
+        val rawIds = listOf("cr3", "cr2", "rw2", "3fr", "x3f").map { ext ->
+            library.add(File(cache, "temp.$ext").apply { writeText("raw-$ext") }, "shot.$ext", AssetKind.PHOTO)
+        }
+        val lut = library.add(File(cache, "temp.cube").apply { writeText("cube") }, "clog3.cube", AssetKind.LUT)
+        val session = SavedSession(photoId = rawIds.first().id, lutId = lut.id, input = 4, output = 2)
+        library.saveSession(session)
+
+        val reopened = ImportLibrary(root)
+        assertEquals(5, reopened.entries(AssetKind.PHOTO).size)
+        assertEquals(4, reopened.loadSession().input)
+        assertEquals(4, reopened.entries(AssetKind.LUT).single().input)
+
+        val appleLut = reopened.add(File(cache, "apple.cube").apply { writeText("cube") }, "apple.cube", AssetKind.LUT)
+        reopened.saveSession(SavedSession(photoId = rawIds.last().id, lutId = appleLut.id, input = 9, output = 0))
+        assertEquals(9, ImportLibrary(root).loadSession().input)
+        assertEquals(rawIds.last().id, ImportLibrary(root).loadSession().photoId)
+    }
 }

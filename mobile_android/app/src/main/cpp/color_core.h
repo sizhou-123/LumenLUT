@@ -1,12 +1,28 @@
 #pragma once
 #include <array>
+#include <cstddef>
 #include <istream>
 #include <optional>
 #include <vector>
 namespace sony {
 using Pixel = std::array<double, 3>;
 using Matrix3 = std::array<std::array<double, 3>, 3>;
-enum class Space { Srgb, Slog3, Gamma24 };
+enum class Space {
+    Srgb = 0,
+    Slog3 = 1,
+    Gamma24 = 2,
+    CanonLog2 = 3,
+    CanonLog3 = 4,
+    NLog = 5,
+    FLog = 6,
+    FLog2 = 7,
+    VLog = 8,
+    AppleLog = 9
+};
+enum class JpegColorProfile { Srgb, DisplayP3, AdobeRgb };
+bool isValidInputSpace(Space space);
+bool isLogSpace(Space space);
+void convertJpegRgbToSrgb(unsigned char* rgb, size_t pixelCount, JpegColorProfile profile);
 enum class PipelineVersion { V1 = 1, V2 = 2 };
 struct HslBand {
     double hue = 0.0;        // -1..1 (+/- 25 deg in OKLCh)

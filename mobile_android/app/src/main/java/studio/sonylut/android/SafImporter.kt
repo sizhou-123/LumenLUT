@@ -8,15 +8,27 @@ import java.util.UUID
 
 class SafImporter(private val resolver: ContentResolver,private val work: File,private val library: File) {
     fun displayName(uri: Uri): String {
-        return resolver.query(uri,arrayOf(OpenableColumns.DISPLAY_NAME),null,null,null)?.use { cursor ->
-            if(cursor.moveToFirst()) cursor.getString(0) else null
-        } ?: error("无法读取文件名，请重新选择")
+        val queried = runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+            }
+        }.getOrNull()
+        if (queried != null) return queried
+        val fromPath = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':')?.takeIf { it.isNotBlank() }
+        return fromPath ?: "IMG_${System.currentTimeMillis()}"
     }
     fun photo(uri: Uri,cancelled: () -> Boolean): File = photo(uri,displayName(uri),cancelled)
     fun photo(uri: Uri,filename: String,cancelled: () -> Boolean): File {
-        val files=LocalFiles(work)
-        val stream=resolver.openInputStream(uri) ?: error("无法读取照片，请重新选择")
-        return files.importPhoto(filename,stream,cancelled)
+        val files = LocalFiles(work)
+        val stream = resolver.openInputStream(uri) ?: error("无法读取照片，请重新选择")
+        val imported = files.importPhoto(filename, stream, cancelled)
+        if (!PhotoFormats.isTranscodeRasterExtension(imported.extension)) return imported
+        val transcoded = File(work, "${UUID.randomUUID()}.jpg")
+        return try {
+            PhotoTranscoder.transcodeToSrgbJpeg(imported, transcoded, cancelled)
+        } finally {
+            imported.delete()
+        }
     }
     fun cube(uri: Uri, cancelled: () -> Boolean = { false }): File = cube(uri,displayName(uri),cancelled)
     fun cube(uri: Uri,name: String,cancelled: () -> Boolean = { false }): File {

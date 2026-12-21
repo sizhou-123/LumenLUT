@@ -10,7 +10,7 @@ Java_studio_sonylut_android_NativeCore_version(JNIEnv* env,jobject) {
 extern "C" JNIEXPORT jdoubleArray JNICALL
 Java_studio_sonylut_android_NativeCore_renderPixel(JNIEnv* env,jobject,jstring text,jdoubleArray xyz,jint input,jint output,jdouble strength,jdouble ev) {
     try {
-        if(!text || !xyz || env->GetArrayLength(xyz)!=3 || input<0 || input>1 || (output!=0 && output!=2)) throw std::invalid_argument("Invalid pixel or explicit LUT spaces");
+        if(!text || !xyz || env->GetArrayLength(xyz)!=3 || !sony::isValidInputSpace(static_cast<sony::Space>(input)) || (output!=0 && output!=2)) throw std::invalid_argument("Invalid pixel or explicit LUT spaces");
         const char* chars=env->GetStringUTFChars(text,nullptr);
         if(!chars) return nullptr;
         std::string data(chars);

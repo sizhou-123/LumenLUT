@@ -69,12 +69,12 @@ import kotlin.math.sin
  */
 internal object StudioPalette {
     // Daylight gallery atmospheric backgrounds (warm ivory parchment)
-    val BackgroundTop = Color(0xFFFAF9F5)
-    val BackgroundBase = Color(0xFFF5F2EC)
-    val BackgroundBottom = Color(0xFFEDE8DF)
-    val PhotoStage = Color(0xFFECE8E0)
+    val BackgroundTop = Color(0xFF0B0E12)
+    val BackgroundBase = Color(0xFF0B0E12)
+    val BackgroundBottom = Color(0xFF0B0E12)
+    val PhotoStage = Color(0xFF090B0E)
     // Strictly zero-chroma neutral dark stages for loaded photo & fullscreen inspection
-    val PhotoStageLoaded = Color(0xFF1A1A1A)
+    val PhotoStageLoaded = Color(0xFF050608)
     val FullscreenStage = Color(0xFF141414)
     val FullscreenChromeBg = Color(0xCC262626)
     val FullscreenChromeBorder = Color(0x38FFFFFF)
@@ -82,68 +82,68 @@ internal object StudioPalette {
     val FullscreenInkMuted = Color(0xFFA8A8A8)
 
     // Seamless glass workbench & translucent surfaces
-    val WorkbenchBg = Color(0xFAFFFFFF)
-    val WorkbenchBgBottom = Color(0xF6FAF8F4)
-    val GlassCard = Color(0xF5FFFFFF)
-    val GlassCardBottom = Color(0xECF8F6F1)
-    val GlassCardStrong = Color(0xFDFFFFFF)
-    val GlassOverlay = Color(0xECFCFBF8)
-    val GlassOverlayDarkText = Color(0xFF18191D)
-    val RecessedTrack = Color(0xFFE8E4DC)
-    val RecessedTrackSubtle = Color(0xFFF1EEE8)
-    val ActivePillWhite = Color(0xFFFFFFFF)
-    val BottomDockBg = Color(0xFCFAF8F4)
+    val WorkbenchBg = Color(0xFF12161C)
+    val WorkbenchBgBottom = Color(0xFF12161C)
+    val GlassCard = Color(0xFF191E25)
+    val GlassCardBottom = Color(0xFF191E25)
+    val GlassCardStrong = Color(0xFF1D232B)
+    val GlassOverlay = Color(0xED151A20)
+    val GlassOverlayDarkText = Color(0xFFF3F3F1)
+    val RecessedTrack = Color(0xFF0B0E12)
+    val RecessedTrackSubtle = Color(0xFF20262E)
+    val ActivePillWhite = Color(0xFF39424F)
+    val BottomDockBg = Color(0xFF101419)
 
     // Specular & hairline borders
-    val SpecularTop = Color(0xFFFFFFFF)
-    val SpecularBottom = Color(0x1C191713)
-    val Hairline = Color(0x14191A1E)
-    val HairlineStrong = Color(0x24191A1E)
-    val GlassOverlayBorder = Color(0xD8FFFFFF)
+    val SpecularTop = Color(0x28FFFFFF)
+    val SpecularBottom = Color(0x12FFFFFF)
+    val Hairline = Color(0x19FFFFFF)
+    val HairlineStrong = Color(0x37FFFFFF)
+    val GlassOverlayBorder = Color(0x36FFFFFF)
 
     // Typography inks
-    val InkPrimary = Color(0xFF18191D)
-    val InkSecondary = Color(0xFF5A5D66)
-    val InkTertiary = Color(0xFF8C8F98)
-    val InkDisabled = Color(0xFFB7B9C0)
+    val InkPrimary = Color(0xFFF5F5F3)
+    val InkSecondary = Color(0xFFB9C1CC)
+    val InkTertiary = Color(0xFF97A2B1)
+    val InkDisabled = Color(0xFF788391)
 
     // Sony α Caramel-Copper primary optical accent (mount-ring signature)
-    val Copper = Color(0xFFD9632B)
-    val CopperSoft = Color(0xFFE57A46)
-    val CopperTint = Color(0xFFFDF1EA)
-    val CopperBorder = Color(0xFFF0C2A8)
-    val OpticalBlue = Color(0xFF4672A8)
+    val Copper = Color(0xFFFF905F)
+    val CopperSoft = Color(0xFFFFB382)
+    val CopperTint = Color(0xFF42291F)
+    val CopperBorder = Color(0xFF8A5035)
+    val OpticalBlue = Color(0xFF87C6FF)
 
     // Unified accent aliases so all controls harmonize under Sony α Copper
     val SapphireTop = CopperSoft
-    val SapphireBottom = Color(0xFFB84E1D)
+    val SapphireBottom = Color(0xFFFF7847)
     val SapphireSolid = Copper
     val SapphireTint = CopperTint
     val SapphireBorder = CopperBorder
-    val OnSapphire = Color(0xFFFFFFFF)
+    val OnSapphire = Color(0xFF211209)
 
     // Satin Obsidian hero action
-    val ObsidianTop = Color(0xFF23242A)
-    val ObsidianBottom = Color(0xFF121317)
+    val ObsidianTop = Color(0xFF383F4B)
+    val ObsidianBottom = Color(0xFF29313D)
     val ObsidianShadow = Color(0x46121317)
 
     // Refined semantic tones
-    val RawBadgeBg = Color(0xFFFDF1EA)
-    val RawBadgeBorder = Color(0xFFF0C2A8)
-    val RawBadgeInk = Color(0xFFB34C1D)
+    val RawBadgeBg = Color(0xFF382920)
+    val RawBadgeBorder = Color(0xFF744B33)
+    val RawBadgeInk = Color(0xFFFFA975)
 
-    val StatusEmerald = Color(0xFF1E9E63)
+    val StatusEmerald = Color(0xFF64DDB2)
     val StatusEmeraldBg = Color(0x151E9E63)
     val StatusEmeraldBorder = Color(0x471E9E63)
 
-    val StatusRose = Color(0xFFC73B4B)
+    val StatusRose = Color(0xFFFF848A)
     val StatusRoseBg = Color(0x14C73B4B)
-    val StatusAmber = Color(0xFFD97B1E)
-    val StarGold = Color(0xFFE0971B)
+    val StatusAmber = Color(0xFFFFB471)
+    val StarGold = Color(0xFFFFD476)
 
     // Ambient warm shadow tint
-    val ShadowAmbient = Color(0x1C1B1813)
-    val ShadowSpot = Color(0x261B1813)
+    val ShadowAmbient = Color(0x1A000000)
+    val ShadowSpot = Color(0x22000000)
     val SapphireShadow = Color(0x36D9632B)
 
     val BackgroundBrush = Brush.verticalGradient(
@@ -159,11 +159,11 @@ internal object StudioPalette {
     )
 
     val GlassBorderBrush = Brush.verticalGradient(
-        colors = listOf(SpecularTop, Color(0x90FFFFFF), SpecularBottom)
+        colors = listOf(SpecularTop, Color(0x18FFFFFF), SpecularBottom)
     )
 
     val OverlayBorderBrush = Brush.verticalGradient(
-        colors = listOf(Color(0xF2FFFFFF), Color(0x70FFFFFF), Color(0x2218191D))
+        colors = listOf(Color(0x3AFFFFFF), Color(0x22FFFFFF), Color(0x2218191D))
     )
 
     val ObsidianGradientBrush = Brush.verticalGradient(
@@ -220,7 +220,7 @@ internal fun WorkbenchSheet(
 @Composable
 internal fun PorcelainCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(20.dp),
+    shape: Shape = RoundedCornerShape(12.dp),
     elevation: Dp = 5.dp,
     content: @Composable () -> Unit
 ) {
@@ -254,7 +254,7 @@ internal fun FrostedOverlayPill(
         animationSpec = tween(180),
         label = "overlayPillBg"
     )
-    val shape = CircleShape
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
             .then(if (onClick != null) Modifier.pressableScale() else Modifier)
@@ -292,7 +292,7 @@ internal fun PorcelainPillButton(
     contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
     content: @Composable RowScope.() -> Unit
 ) {
-    val shape = CircleShape
+    val shape = RoundedCornerShape(10.dp)
     val bgColor by animateColorAsState(
         targetValue = when {
             !enabled -> StudioPalette.RecessedTrackSubtle
@@ -345,7 +345,7 @@ internal fun SapphireHeroButton(
     contentPadding: PaddingValues = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
     content: @Composable RowScope.() -> Unit
 ) {
-    val shape = CircleShape
+    val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
             .heightIn(min = 40.dp)
@@ -360,7 +360,7 @@ internal fun SapphireHeroButton(
             )
             .clip(shape)
             .then(
-                if (enabled) Modifier.background(StudioPalette.ObsidianGradientBrush)
+                if (enabled) Modifier.background(StudioPalette.Copper)
                 else Modifier.background(StudioPalette.RecessedTrack)
             )
             .border(
@@ -392,8 +392,8 @@ internal fun <T> SegmentedPorcelainControl(
     fontSizeSp: Float = 12f,
     leading: (@Composable (T, Boolean) -> Unit)? = null
 ) {
-    val outerShape = RoundedCornerShape(999.dp)
-    val innerShape = RoundedCornerShape(999.dp)
+    val outerShape = RoundedCornerShape(9.dp)
+    val innerShape = RoundedCornerShape(9.dp)
 
     Box(
         modifier = modifier
@@ -639,6 +639,8 @@ internal fun StudioSheetDialog(
 internal fun lutFilmGradient(name: String): List<Color> {
     val lower = name.lowercase()
     return when {
+        lower.contains("mono") || lower.contains("黑白") ->
+            listOf(Color(0xFF282A30), Color(0xFF7B7E88), Color(0xFFD8D6D0))
         lower.contains("青橙") || lower.contains("teal") ->
             listOf(Color(0xFF3E848C), Color(0xFFD5B796), Color(0xFFD97248))
         lower.contains("warm") || lower.contains("暖") || lower.contains("日落") ->
@@ -649,8 +651,6 @@ internal fun lutFilmGradient(name: String): List<Color> {
             listOf(Color(0xFF394E6B), Color(0xFF9EB4C8), Color(0xFFD8BF9D))
         lower.contains("elixir") ->
             listOf(Color(0xFF6B5B7B), Color(0xFFD8B094), Color(0xFF4F7A82))
-        lower.contains("mono") || lower.contains("黑白") ->
-            listOf(Color(0xFF282A30), Color(0xFF7B7E88), Color(0xFFD8D6D0))
         else -> {
             val presets = listOf(
                 listOf(Color(0xFF4F7694), Color(0xFFD7B68C), Color(0xFF936153)),

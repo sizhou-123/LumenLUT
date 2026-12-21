@@ -71,7 +71,7 @@ internal data class SplashFrameState(
 )
 
 internal object SplashTimeline {
-    const val DURATION_MS = 1650
+    const val DURATION_MS = 1150
 
     private fun segment(t: Float, start: Float, end: Float): Float {
         if (t <= start) return 0f
@@ -146,9 +146,9 @@ internal fun OpticalSplashOverlay(
     }
 
     val frame = SplashTimeline.evaluate(progressOverride ?: anim.value)
-    val darkBg = Color(0xFF111215)
-    val copper = Color(0xFFD9632B)
-    val copperSoft = Color(0xFFE9A36B)
+    val darkBg = StudioPalette.BackgroundBase
+    val copper = StudioPalette.Copper
+    val copperSoft = StudioPalette.CopperSoft
     val glacierBlue = Color(0xFF5991BD)
 
     Box(
@@ -249,12 +249,12 @@ internal fun OpticalSplashOverlay(
                 drawArc(
                     brush = Brush.sweepGradient(
                         colors = listOf(
-                            Color(0xFFE88652),
+                            Color(0xFFFFA167),
                             copper,
                             Color(0xFFF3C6A6),
                             copper,
                             Color(0xFFCC5823),
-                            Color(0xFFE88652)
+                            Color(0xFFFFA167)
                         ),
                         center = center
                     ),
@@ -378,7 +378,7 @@ internal fun OpticalSplashOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "α · S-LOG3",
+                    text = "RAW · LOG",
                     color = Color(0xFFB5B9C4).copy(alpha = 0.78f),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -412,14 +412,9 @@ internal fun OpticalSplashOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(copper)
-                        )
+                        StudioSignature(Modifier.size(30.dp, 25.dp))
                         Text(
-                            text = "Sony LUT Studio",
+                            text = "LumenLUT",
                             color = Color(0xFFF4F3EF),
                             fontSize = 24.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -429,7 +424,7 @@ internal fun OpticalSplashOverlay(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "α · 3D CUBE COLOR ENGINE",
+                        text = "光匣  ·  RAW / PHOTO / VIDEO / 3D LUT",
                         color = Color(0xFFA4A8B2),
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium,

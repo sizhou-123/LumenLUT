@@ -1,7 +1,10 @@
 package studio.sonylut.android
 
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -59,8 +62,9 @@ class MainActivity : ComponentActivity() {
     private var showMaskOverlay by mutableStateOf(false)
     private var analyzingScene by mutableStateOf(false)
     private var filmEffects by mutableStateOf(FilmEffectsState())
+    private var hiddenParams by mutableStateOf<Set<String>>(emptySet())
     private var ev by mutableStateOf(0f)
-    private var status by mutableStateOf("先用 Creators’ App 导入，再在这里选择照片和 CUBE")
+    private var status by mutableStateOf("选择任意手机或相机照片，以及 .cube LUT 开始调色")
     private var busy by mutableStateOf(false)
     private var preview by mutableStateOf<Bitmap?>(null)
     private var originalPreview by mutableStateOf<Bitmap?>(null)
@@ -102,6 +106,14 @@ class MainActivity : ComponentActivity() {
     private var gpuMaskKey: String? = null
     private var fullscreenOpen = false
     private var showSplash by mutableStateOf(true)
+    private var openEditorSignal by mutableStateOf(0)
+    private var openHomeSignal by mutableStateOf(0)
+    private var pendingIncomingPhotoUri: Uri? = null
+    private var mode by mutableStateOf(MediaMode.PHOTO)
+    private lateinit var videoEditor: VideoEditor
+    private var batchExportState by mutableStateOf(BatchExportState())
+    @Volatile private var batchCancelled = false
+    @Volatile private var batchNativeJob = 0L
     private var currentZoomBounds = PreviewBounds(0f, 0f, 0f, 0f)
     private var currentZoomTransform = PreviewTransform()
     private var savedMainZoomBounds = PreviewBounds(0f, 0f, 0f, 0f)
@@ -150,18 +162,78 @@ class MainActivity : ComponentActivity() {
     }
 
     private val choosePhoto = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) submit("导入照片") { token ->
+        if (uri != null) importPhotoFromUri(uri, openEditorOnComplete = false)
+    }
+
+    private fun extractIncomingPhotoUri(intent: Intent?): Uri? {
+        if (intent == null) return null
+        return when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+                } ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
+            else -> null
+        }
+    }
+
+    private fun importPhotoFromUri(uri: Uri, openEditorOnComplete: Boolean) {
+        submit("导入照片") { token ->
             val selectedName = importer.displayName(uri)
-            val selected = importer.photo(uri,selectedName) { !gate.isCurrent(token) }
-            val saved = try { library.add(selected, selectedName, AssetKind.PHOTO) { !gate.isCurrent(token) } }
-                finally { selected.delete() }
+            val selected = importer.photo(uri, selectedName) { !gate.isCurrent(token) }
+            val saved = try {
+                library.add(selected, selectedName, AssetKind.PHOTO) { !gate.isCurrent(token) }
+            } finally {
+                selected.delete()
+            }
             val photos = library.entries(AssetKind.PHOTO)
             runOnUiThread {
                 if (gate.isCurrent(token)) {
                     savedPhotos = photos
                     activate(saved)
+                    if (openEditorOnComplete) openEditorSignal++
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val uri = extractIncomingPhotoUri(intent) ?: return
+        showSplash = false
+        if (mode == MediaMode.VIDEO) {
+            videoEditor.pause()
+            mode = MediaMode.PHOTO
+        }
+        if (restored) {
+            importPhotoFromUri(uri, openEditorOnComplete = true)
+        } else {
+            pendingIncomingPhotoUri = uri
+        }
+    }
+
+    private fun switchToVideo() {
+        if (busy || mode == MediaMode.VIDEO) return
+        handler.removeCallbacks(refresh)
+        persistSession()
+        videoEditor.enter(savedLuts, lut?.name)
+        mode = MediaMode.VIDEO
+    }
+
+    private fun switchToPhoto(toHome: Boolean = false) {
+        videoEditor.pause()
+        mode = MediaMode.PHOTO
+        if (toHome) {
+            openHomeSignal++
+        } else {
+            openEditorSignal++
+            if (!previewCurrent && !busy && photo != null && lut != null && input != null && output != null)
+                schedulePreview(0)
         }
     }
     private val chooseLut = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -181,38 +253,274 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val chooseLutsBatch = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) importLutsBatch(uris)
+    }
+
+    private val exportPresetsLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) exportPresetsToUri(uri)
+    }
+
+    private val importPresetsLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importPresetsFromUri(uri)
+    }
+
+    private fun importLutsBatch(uris: List<Uri>) {
+        submit("批量导入 LUT") { token ->
+            var imported = 0
+            var failed = 0
+            var lastSaved: SavedAsset? = null
+            for (uri in uris) {
+                if (!gate.isCurrent(token)) break
+                val displayName = importer.displayName(uri)
+                if (displayName.endsWith(".zip", ignoreCase = true)) {
+                    val stream = contentResolver.openInputStream(uri)
+                    if (stream == null) { failed++; continue }
+                    val extracted = try {
+                        stream.use { LutBatchExtractor.extractCubesFromZip(it, File(work, "lut-zip")) { !gate.isCurrent(token) } }
+                    } catch (_: Exception) {
+                        failed++; continue
+                    }
+                    for (item in extracted) {
+                        if (!gate.isCurrent(token)) { item.stagedFile.delete(); continue }
+                        try {
+                            lastSaved = library.add(item.stagedFile, item.displayName, AssetKind.LUT,
+                                validate = { NativeCore.prepareLut(it.path) }) { !gate.isCurrent(token) }
+                            imported++
+                        } catch (_: Exception) {
+                            failed++
+                        } finally {
+                            item.stagedFile.delete()
+                        }
+                    }
+                } else {
+                    var staged: File? = null
+                    try {
+                        staged = importer.cube(uri, displayName) { !gate.isCurrent(token) }
+                        lastSaved = library.add(staged, displayName, AssetKind.LUT,
+                            validate = { NativeCore.prepareLut(it.path) }) { !gate.isCurrent(token) }
+                        imported++
+                    } catch (_: Exception) {
+                        failed++
+                    } finally {
+                        staged?.delete()
+                    }
+                }
+            }
+            val luts = library.entries(AssetKind.LUT)
+            runOnUiThread {
+                if (gate.isCurrent(token)) {
+                    savedLuts = luts
+                    if (lut == null && lastSaved != null) activate(lastSaved)
+                    status = buildString {
+                        append("批量导入完成：成功 $imported 个 LUT")
+                        if (failed > 0) append("，跳过/失败 $failed 个")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun exportPresetsToUri(uri: Uri) {
+        val currentPresets = presets
+        val lutNames = savedLuts.associate { it.id to it.name }
+        submit("导出预设备份") { token ->
+            val json = PresetBackupCodec.encode(currentPresets, lutNames)
+            val stream = contentResolver.openOutputStream(uri) ?: error("无法写入预设备份文件")
+            stream.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+            runOnUiThread {
+                if (gate.isCurrent(token)) {
+                    status = "已导出 ${currentPresets.size} 套个人预设到 JSON 备份"
+                }
+            }
+        }
+    }
+
+    private fun importPresetsFromUri(uri: Uri) {
+        val availableLuts = savedLuts
+        submit("导入预设备份") { token ->
+            val stream = contentResolver.openInputStream(uri) ?: error("无法读取预设文件")
+            val text = stream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            require(text.length <= 2 * 1024 * 1024) { "预设备份文件过大" }
+            val payload = PresetBackupCodec.decode(text)
+            var count = 0
+            for (item in payload.presets) {
+                if (!gate.isCurrent(token)) break
+                val resolvedLutId = PresetBackupCodec.resolveLutId(item, availableLuts)
+                presetStore.save(item.name, item.settings.copy(lutId = resolvedLutId))
+                count++
+            }
+            val list = presetStore.entries()
+            runOnUiThread {
+                if (gate.isCurrent(token)) {
+                    presets = list
+                    status = "已导入 $count 套个人预设（schema v${payload.schemaVersion}）"
+                }
+            }
+        }
+    }
+
+    private fun startBatchExport(targets: List<SavedAsset>) {
+        if (batchExportState.running || targets.isEmpty()) return
+        val cube = lut ?: run { status = "请先选择 LUT"; return }
+        val sourceSpace = input ?: run { status = "请先指定 LUT 输入空间"; return }
+        val targetSpace = output ?: run { status = "请先指定 LUT 输出空间"; return }
+        val eff = effectiveParams()
+        val amount = eff.strength.toDouble()
+        val exposure = eff.exposure.toDouble()
+        val versionValue = pipelineVersion.coerceIn(1, 2)
+        val quality = jpegQuality
+        val contrastValue = eff.contrast.toDouble()
+        val saturationValue = eff.saturation.toDouble()
+        val vibranceValue = if (versionValue == 2) eff.vibrance.toDouble() else 0.0
+        val densityValue = if (versionValue == 2) eff.colorDensity.toDouble() else 0.0
+        val phaseBArray = if (versionValue == 2) packPhaseBAndDParams(
+            eff.highlightRolloff, eff.gamutCompression, eff.highlights, eff.shadows, eff.memoryHsl, eff.filmEffects
+        ) else null
+        val activeMasks = if (versionValue == 2) eff.masks.take(8) else emptyList()
+        val maskArray = if (activeMasks.isNotEmpty()) packMaskLayers(activeMasks) else null
+
+        batchCancelled = false
+        batchExportState = BatchExportState(
+            running = true,
+            total = targets.size,
+            completed = 0,
+            succeeded = 0,
+            currentName = targets.first().name
+        )
+        executor.execute {
+            var completed = 0
+            var succeeded = 0
+            val failures = mutableListOf<BatchPhotoFailure>()
+            val writer = AlbumWriter(contentResolver)
+            for (asset in targets) {
+                if (batchCancelled || isDestroyed) break
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        batchExportState = batchExportState.copy(
+                            completed = completed,
+                            succeeded = succeeded,
+                            currentName = asset.name,
+                            failures = failures.toList()
+                        )
+                    }
+                }
+                val invalidReason = BatchExportPlanner.validateAsset(asset, sourceSpace, targetSpace)
+                if (invalidReason != null) {
+                    failures.add(BatchPhotoFailure(asset.name, invalidReason))
+                    completed++
+                    continue
+                }
+                val destination = File(work, "batch-${java.util.UUID.randomUUID()}.jpg")
+                val job = NativeCore.createJob()
+                batchNativeJob = job
+                try {
+                    if (batchCancelled) NativeCore.cancelJob(job)
+                    val isRaw = PhotoFormats.isRawFile(asset.file)
+                    val wbActive = eff.manualWhiteBalance && (isRaw || versionValue == 2)
+                    val kelvin = if (wbActive) eff.temperature.toDouble() else 0.0
+                    val tintValue = if (wbActive) eff.tint.toDouble() else 0.0
+                    val metadata = runCatching { ExifInterface(asset.file.path) }.getOrNull()
+                    val orientation = metadata?.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)?.coerceIn(1, 8) ?: 1
+                    NativeCore.renderFile(
+                        job, asset.file.path, cube.path, destination.path, profile.path,
+                        sourceSpace, targetSpace, amount, exposure, 0, orientation,
+                        kelvin, tintValue, quality, contrastValue, saturationValue,
+                        versionValue, vibranceValue, densityValue, phaseBArray, maskArray
+                    )
+                    if (batchCancelled) throw java.util.concurrent.CancellationException("已取消批量导出")
+                    val result = ExifInterface(destination.path)
+                    for (tag in listOf(
+                        ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_DATETIME_ORIGINAL,
+                        ExifInterface.TAG_DATETIME, ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_F_NUMBER,
+                        ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY
+                    )) {
+                        metadata?.getAttribute(tag)?.let { result.setAttribute(tag, it) }
+                    }
+                    result.setAttribute(ExifInterface.TAG_ORIENTATION, "1")
+                    result.setAttribute(ExifInterface.TAG_COLOR_SPACE, "1")
+                    result.saveAttributes()
+                    writer.save(destination) { batchCancelled || isDestroyed }
+                    succeeded++
+                } catch (_: java.util.concurrent.CancellationException) {
+                    break
+                } catch (e: Exception) {
+                    failures.add(BatchPhotoFailure(asset.name, editorFailure(e)))
+                } finally {
+                    NativeCore.releaseJob(job)
+                    if (batchNativeJob == job) batchNativeJob = 0L
+                    destination.delete()
+                }
+                completed++
+            }
+            val wasCancelled = batchCancelled
+            runOnUiThread {
+                if (!isDestroyed) {
+                    batchExportState = BatchExportState(
+                        running = false,
+                        total = targets.size,
+                        completed = completed,
+                        succeeded = succeeded,
+                        currentName = null,
+                        failures = failures.toList(),
+                        cancelled = wasCancelled,
+                        finished = true
+                    )
+                    status = if (wasCancelled) {
+                        "批量导出已取消（已完成 $succeeded 张）"
+                    } else if (failures.isEmpty()) {
+                        "批量导出完成：共保存 $succeeded 张至 Pictures/LumenLUT"
+                    } else {
+                        "批量导出完成：成功 $succeeded 张，失败 ${failures.size} 张"
+                    }
+                }
+            }
+        }
+    }
+
+    private fun cancelBatchExport() {
+        batchCancelled = true
+        if (batchNativeJob != 0L) NativeCore.cancelJob(batchNativeJob)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        showSplash = (savedInstanceState == null)
+        val initialIncoming = if (savedInstanceState == null) extractIncomingPhotoUri(intent) else null
+        pendingIncomingPhotoUri = initialIncoming
+        showSplash = (savedInstanceState == null && initialIncoming == null)
         work = File(cacheDir, "photo-work/${java.util.UUID.randomUUID()}")
         LocalFiles(work).clear()
         importer = SafImporter(contentResolver, work, File(work, "lut-import"))
         library = ImportLibrary(filesDir)
+        videoEditor = VideoEditor(this, library) { savedLuts = it }
         presetStore = PresetStore(File(filesDir,"personal-presets"))
         profile = File(filesDir, "srgb.icc")
         if (!profile.exists()) assets.open("srgb.icc").use { source -> profile.outputStream().use { source.copyTo(it) } }
         setContent {
             LaunchedEffect(showSplash) {
                 val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-                if (showSplash) {
-                    window.statusBarColor = android.graphics.Color.rgb(17, 18, 21)
-                    window.navigationBarColor = android.graphics.Color.rgb(17, 18, 21)
-                    controller.isAppearanceLightStatusBars = false
-                    controller.isAppearanceLightNavigationBars = false
-                } else {
-                    window.statusBarColor = android.graphics.Color.rgb(249, 248, 245)
-                    window.navigationBarColor = android.graphics.Color.rgb(248, 247, 244)
-                    controller.isAppearanceLightStatusBars = true
-                    controller.isAppearanceLightNavigationBars = true
-                }
+                val bars = if (showSplash) android.graphics.Color.rgb(17, 18, 21)
+                    else android.graphics.Color.rgb(11, 14, 18)
+                window.statusBarColor = bars
+                window.navigationBarColor = bars
+                controller.isAppearanceLightStatusBars = false
+                controller.isAppearanceLightNavigationBars = false
             }
             StudioTheme {
                 Box(Modifier.fillMaxSize()) {
-                    StudioEditor(
+                    if (mode == MediaMode.VIDEO) {
+                        videoEditor.Editor(
+                            onPhotoMode = { switchToPhoto(toHome = false) },
+                            onHome = { switchToPhoto(toHome = true) }
+                        )
+                    } else StudioEditor(
+                    startOnHome = true,
+                    openEditorSignal = openEditorSignal,
+                    openHomeSignal = openHomeSignal,
                     state = EditorState(
                         photoName = photoName, lutName = lutName, preview = preview,
                         originalPreview = originalPreview, input = input, output = output,
-                        strength = strength, exposure = ev, raw = photo?.extension?.lowercase() == "arw",
+                        strength = strength, exposure = ev, raw = PhotoFormats.isRawFile(photo),
                         manualWhiteBalance = manualWb, temperature = temperature, tint = tint,
                         busy = busy, status = status, previewCurrent = previewCurrent, retryLabel = retryLabel,
                         contrast = contrast, saturation = saturation,
@@ -224,18 +532,24 @@ class MainActivity : ComponentActivity() {
                         gpuPreviewActive = gpuPreviewActive,
                         detailTileActive = detailTile != null || gpuTileLoaded,
                         filmEffects = filmEffects,
+                        hiddenParams = hiddenParams,
                         jpegQuality = jpegQuality, sourceInfo = sourceInfo, lastExport = lastExport
                     ),
+                    onVideo = ::switchToVideo,
                     onPhoto = { choosePhoto.launch(arrayOf("*/*")) },
                     onLut = { chooseLut.launch(arrayOf("*/*")) },
                     onInput = { input = it; recordEdit(); invalidate(); persistSession(); render(false) },
                     onOutput = { output = it; recordEdit(); invalidate(); persistSession(); render(false) },
-                    onStrength = { strength = it; parameterChanged("strength") },
-                    onExposure = { ev = it; parameterChanged("exposure") },
-                    onContrast = { contrast = it; parameterChanged("contrast") },
-                    onSaturation = { saturation = it; parameterChanged("saturation") },
+                    onStrength = { strength = it; if (ParamKeys.STRENGTH in hiddenParams) hiddenParams = hiddenParams - ParamKeys.STRENGTH; parameterChanged("strength") },
+                    onExposure = { ev = it; if (ParamKeys.EXPOSURE in hiddenParams) hiddenParams = hiddenParams - ParamKeys.EXPOSURE; parameterChanged("exposure") },
+                    onContrast = { contrast = it; if (ParamKeys.CONTRAST in hiddenParams) hiddenParams = hiddenParams - ParamKeys.CONTRAST; parameterChanged("contrast") },
+                    onSaturation = { saturation = it; if (ParamKeys.SATURATION in hiddenParams) hiddenParams = hiddenParams - ParamKeys.SATURATION; parameterChanged("saturation") },
                     onQuickTone = { mode ->
-                        contrast = mode.contrast; saturation = mode.saturation; parameterChanged()
+                        contrast = mode.contrast; saturation = mode.saturation
+                        if (ParamKeys.CONTRAST in hiddenParams || ParamKeys.SATURATION in hiddenParams) {
+                            hiddenParams = hiddenParams - ParamKeys.CONTRAST - ParamKeys.SATURATION
+                        }
+                        parameterChanged()
                     },
                     onReset = {
                         applySessionSettings(SavedSession(input = input, output = output, jpegQuality = jpegQuality, pipelineVersion = pipelineVersion))
@@ -243,10 +557,10 @@ class MainActivity : ComponentActivity() {
                     },
                     onManualWhiteBalance = { enabled ->
                         manualWb = enabled
-                        if (enabled && photo?.extension?.lowercase() != "arw" && temperature == 5500f && tint == 0f) {
+                        if (enabled && !PhotoFormats.isRawFile(photo) && temperature == 5500f && tint == 0f) {
                             temperature = 6500f
                         }
-                        if (pipelineVersion == 1 && photo?.extension?.lowercase() == "arw") {
+                        if (pipelineVersion == 1 && PhotoFormats.isRawFile(photo)) {
                             gpuBaseUploaded = false
                             gpuFrameDrawn = false
                             gpuBaseKey = null
@@ -256,8 +570,8 @@ class MainActivity : ComponentActivity() {
                         }
                         parameterChanged("wb")
                     },
-                    onTemperature = { temperature = it; parameterChanged("temperature") },
-                    onTint = { tint = it; parameterChanged("tint") },
+                    onTemperature = { temperature = it; if (ParamKeys.WB_TEMPERATURE in hiddenParams) hiddenParams = hiddenParams - ParamKeys.WB_TEMPERATURE; parameterChanged("temperature") },
+                    onTint = { tint = it; if (ParamKeys.WB_TINT in hiddenParams) hiddenParams = hiddenParams - ParamKeys.WB_TINT; parameterChanged("tint") },
                     onPreview = { history.seal(); render(false) }, onSave = { render(true) },
                     onCancel = { invalidate(); status = "已取消，可以重新预览或保存" },
                     onRetry = { retryAction?.invoke() },
@@ -269,7 +583,10 @@ class MainActivity : ComponentActivity() {
                             onUndo={restoreEdit(false)},onRedo={restoreEdit(true)},
                             onSave={savePreset(it)},onApply={applyPreset(it)},onDelete={deletePreset(it)},
                             onSelect=::selectSaved,onUpdate=::updateLut,
-                            onImportLut={chooseLut.launch(arrayOf("*/*"))},onRestoreBundled=::restoreBundledLuts)
+                            onImportLut={chooseLut.launch(arrayOf("*/*"))},onRestoreBundled=::restoreBundledLuts,
+                            onBatchImportLuts={chooseLutsBatch.launch(arrayOf("*/*"))},
+                            onExportPresets={exportPresetsLauncher.launch("LumenLUT-presets-${System.currentTimeMillis()}.json")},
+                            onImportPresets={importPresetsLauncher.launch(arrayOf("application/json", "*/*"))})
                     },
                     onJpegQuality = { if (it in jpegQualityChoices) {
                         jpegQuality = it; recordEdit(); retryLabel = null; retryAction = null; persistSession()
@@ -279,7 +596,7 @@ class MainActivity : ComponentActivity() {
                             pipelineVersion = v
                             if (v == 1) {
                                 showMaskOverlay = false
-                                if (photo?.extension?.lowercase() != "arw") manualWb = false
+                                if (!PhotoFormats.isRawFile(photo)) manualWb = false
                             }
                             gpuBaseUploaded = false
                             gpuFrameDrawn = false
@@ -291,13 +608,17 @@ class MainActivity : ComponentActivity() {
                             recordEdit(); invalidate(); persistSession(); render(false)
                         }
                     },
-                    onVibrance = { vibrance = it; parameterChanged("vibrance") },
-                    onColorDensity = { colorDensity = it; parameterChanged("colorDensity") },
-                    onHighlightRolloff = { highlightRolloff = it; parameterChanged("highlightRolloff") },
-                    onGamutCompression = { gamutCompression = it; parameterChanged("gamutCompression") },
-                    onHighlights = { highlights = it; parameterChanged("highlights") },
-                    onShadows = { shadows = it; parameterChanged("shadows") },
-                    onMemoryHsl = { next -> memoryHsl = next; parameterChanged("memoryHsl") },
+                    onVibrance = { vibrance = it; if (ParamKeys.VIBRANCE in hiddenParams) hiddenParams = hiddenParams - ParamKeys.VIBRANCE; parameterChanged("vibrance") },
+                    onColorDensity = { colorDensity = it; if (ParamKeys.COLOR_DENSITY in hiddenParams) hiddenParams = hiddenParams - ParamKeys.COLOR_DENSITY; parameterChanged("colorDensity") },
+                    onHighlightRolloff = { highlightRolloff = it; if (ParamKeys.HIGHLIGHT_ROLLOFF in hiddenParams) hiddenParams = hiddenParams - ParamKeys.HIGHLIGHT_ROLLOFF; parameterChanged("highlightRolloff") },
+                    onGamutCompression = { gamutCompression = it; if (ParamKeys.GAMUT_COMPRESSION in hiddenParams) hiddenParams = hiddenParams - ParamKeys.GAMUT_COMPRESSION; parameterChanged("gamutCompression") },
+                    onHighlights = { highlights = it; if (ParamKeys.HIGHLIGHTS in hiddenParams) hiddenParams = hiddenParams - ParamKeys.HIGHLIGHTS; parameterChanged("highlights") },
+                    onShadows = { shadows = it; if (ParamKeys.SHADOWS in hiddenParams) hiddenParams = hiddenParams - ParamKeys.SHADOWS; parameterChanged("shadows") },
+                    onMemoryHsl = { next ->
+                        hiddenParams = unhideChangedHsl(hiddenParams, memoryHsl, next)
+                        memoryHsl = next
+                        parameterChanged("memoryHsl")
+                    },
                     onAnalyzeScene = ::analyzeSceneRegions,
                     onAddMask = ::addGeometricMask,
                     onSelectMask = { id ->
@@ -324,7 +645,7 @@ class MainActivity : ComponentActivity() {
                             render(false)
                         }
                     },
-                    gpuPreviewSlot = if (!gpuFallback && !(pipelineVersion == 1 && photo?.extension?.lowercase() == "arw" && manualWb)) {
+                    gpuPreviewSlot = if (!gpuFallback && !(pipelineVersion == 1 && PhotoFormats.isRawFile(photo) && effectiveParams().manualWhiteBalance)) {
                         { mod -> GpuPreviewSurface(controller = gpuController, modifier = mod) }
                     } else null,
                     detailTile = detailTile,
@@ -340,19 +661,28 @@ class MainActivity : ComponentActivity() {
                     onSliderFinish = ::onAdjustmentFinished,
                     onFullscreenChanged = ::onFullscreenChanged,
                     onFilmEffects = { next, key ->
-                        filmEffects = next.sanitized()
+                        val cleanNext = next.sanitized()
+                        hiddenParams = unhideChangedFilm(hiddenParams, filmEffects, cleanNext)
+                        filmEffects = cleanNext
                         if (key == null) history.seal()
                         parameterChanged(key ?: "filmDiscrete")
                         if (key == null) history.seal()
                     },
                     onResetFilmEffects = {
-                        if (filmEffects != FilmEffectsState()) {
+                        val hasFilmHidden = hiddenParams.any { ParamKeys.isFilmKey(it) }
+                        if (filmEffects != FilmEffectsState() || hasFilmHidden) {
                             history.seal()
                             filmEffects = FilmEffectsState()
+                            if (hasFilmHidden) hiddenParams = hiddenParams.filterNot { ParamKeys.isFilmKey(it) }.toSet()
                             parameterChanged("filmReset")
                             history.seal()
                         }
-                    }
+                    },
+                    onToggleParamHidden = ::toggleParamHidden,
+                    batchExportState = batchExportState,
+                    onStartBatchExport = ::startBatchExport,
+                    onCancelBatchExport = ::cancelBatchExport,
+                    onResetBatchExport = { if (!batchExportState.running) batchExportState = BatchExportState() }
                 )
                 if (showSplash) {
                     OpticalSplashOverlay(onFinished = { showSplash = false })
@@ -378,9 +708,15 @@ class MainActivity : ComponentActivity() {
                 presets=storedPresets;history.reset(captureSession());updateHistoryFlags()
                 inspectActivePhoto()
                 restored = true
-                status = if (photo != null || lut != null) "已恢复上次选择，可继续调色"
-                    else "导入照片和 CUBE 后会自动保存，也可从已导入列表选择"
-                if (photo != null && lut != null && input != null && output != null) schedulePreview(0)
+                val incoming = pendingIncomingPhotoUri
+                if (incoming != null) {
+                    pendingIncomingPhotoUri = null
+                    importPhotoFromUri(incoming, openEditorOnComplete = true)
+                } else {
+                    status = if (photo != null || lut != null) "已恢复上次选择，可继续调色"
+                        else "导入照片和 CUBE 后会自动保存，也可从已导入列表选择"
+                    if (photo != null && lut != null && input != null && output != null) schedulePreview(0)
+                }
             }
         }
     }
@@ -545,7 +881,7 @@ class MainActivity : ComponentActivity() {
         if(applyStyle(preset.settings.copy(photoId=photo?.name))){recordEdit();status="已套用预设：${preset.name}"}
     }
     private fun savePreset(name: String){
-        val value=captureSession()
+        val value=captureSession().toEffectiveSession(PhotoFormats.isRawFile(photo))
         handler.removeCallbacks(refresh)
         submit("保存个人预设"){token->presetStore.save(name,value);val list=presetStore.entries()
             runOnUiThread{if(gate.isCurrent(token)){presets=list;status="个人预设已保存";if(!previewCurrent)schedulePreview(0)}}}
@@ -562,8 +898,29 @@ class MainActivity : ComponentActivity() {
     private fun captureSession() = SavedSession(
         photo?.name, lut?.name, input, output, strength, ev, manualWb,
         temperature, tint, jpegQuality, contrast, saturation, pipelineVersion, vibrance, colorDensity,
-        highlightRolloff, gamutCompression, highlights, shadows, memoryHsl, masks, filmEffects
+        highlightRolloff, gamutCompression, highlights, shadows, memoryHsl, masks, filmEffects, hiddenParams
     )
+
+    private fun effectiveParams(): EffectiveGradingParams =
+        resolveEffectiveParams(captureSession(), PhotoFormats.isRawFile(photo))
+
+    private fun toggleParamHidden(key: String) {
+        val isRaw = PhotoFormats.isRawFile(photo)
+        val wasRawV1Wb = pipelineVersion == 1 && isRaw && effectiveParams().manualWhiteBalance
+        history.seal()
+        hiddenParams = if (key in hiddenParams) hiddenParams - key else hiddenParams + key
+        val nowRawV1Wb = pipelineVersion == 1 && isRaw && effectiveParams().manualWhiteBalance
+        if (wasRawV1Wb != nowRawV1Wb) {
+            gpuBaseUploaded = false
+            gpuFrameDrawn = false
+            gpuBaseKey = null
+            gpuController.clearBaseFrame()
+            clearTileState()
+            updateGpuActiveFlag()
+        }
+        parameterChanged(null)
+        history.seal()
+    }
 
     private fun applySessionSettings(session: SavedSession) {
         input = session.input.takeIf { lut != null }
@@ -579,11 +936,12 @@ class MainActivity : ComponentActivity() {
         memoryHsl = session.memoryHsl
         masks = session.masks.take(8)
         filmEffects = session.filmEffects.sanitized()
+        hiddenParams = session.hiddenParams
         if (masks.none { it.id == selectedMaskId }) {
             selectedMaskId = masks.firstOrNull()?.id
         }
         if (masks.isEmpty() || pipelineVersion != 2) showMaskOverlay = false
-        manualWb = session.manualWhiteBalance && (photo?.extension?.lowercase() == "arw" || pipelineVersion == 2)
+        manualWb = session.manualWhiteBalance && (PhotoFormats.isRawFile(photo) || pipelineVersion == 2)
         temperature = session.temperature; tint = session.tint; jpegQuality = session.jpegQuality
     }
 
@@ -625,8 +983,8 @@ class MainActivity : ComponentActivity() {
             nativeJob = job
             if (!gate.isCurrent(token)) NativeCore.cancelJob(job)
             try {
-                val metadata = ExifInterface(source.path)
-                val orientation = metadata.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1).coerceIn(1, 8)
+                val metadata = runCatching { ExifInterface(source.path) }.getOrNull()
+                val orientation = metadata?.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)?.coerceIn(1, 8) ?: 1
                 val raw = NativeCore.analyzeSceneMasks(job, source.path, orientation)
                 val detected = parseDetectedRegions(raw)
                 runOnUiThread {
@@ -717,6 +1075,14 @@ class MainActivity : ComponentActivity() {
 
     private fun updateMask(updated: MaskLayerState, key: String?, debounce: Boolean) {
         val clean = updated.sanitized()
+        val oldMask = masks.firstOrNull { it.id == clean.id }
+        if (oldMask != null) {
+            hiddenParams = if (!debounce && key == "mask_reset") {
+                hiddenParams - ParamKeys.maskGradingKeys(clean.id)
+            } else {
+                unhideChangedMask(hiddenParams, oldMask, clean)
+            }
+        }
         masks = masks.map { if (it.id == clean.id) clean else it }
         if (debounce) {
             parameterChanged(key ?: "mask_${clean.id}")
@@ -735,6 +1101,7 @@ class MainActivity : ComponentActivity() {
 
     private fun removeMask(id: String) {
         masks = masks.filterNot { it.id == id }
+        hiddenParams = ParamKeys.pruneHiddenForMask(hiddenParams, id)
         if (selectedMaskId == id) selectedMaskId = masks.firstOrNull()?.id
         if (masks.isEmpty()) showMaskOverlay = false
         recordEdit(); persistSession()
@@ -748,12 +1115,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun shouldUseGpu(): Boolean =
-        !gpuFallback && !(pipelineVersion == 1 && photo?.extension?.lowercase() == "arw" && manualWb)
+        !gpuFallback && !(pipelineVersion == 1 && PhotoFormats.isRawFile(photo) && effectiveParams().manualWhiteBalance)
 
     private fun needGuided(): Boolean {
         if (pipelineVersion != 2) return false
-        if (kotlin.math.abs(highlights) > 1e-5f || kotlin.math.abs(shadows) > 1e-5f) return true
-        return masks.take(8).any { it.enabled && (kotlin.math.abs(it.highlights) > 1e-5f || kotlin.math.abs(it.shadows) > 1e-5f) }
+        val eff = effectiveParams()
+        if (kotlin.math.abs(eff.highlights) > 1e-5f || kotlin.math.abs(eff.shadows) > 1e-5f) return true
+        return eff.masks.take(8).any { it.enabled && (kotlin.math.abs(it.highlights) > 1e-5f || kotlin.math.abs(it.shadows) > 1e-5f) }
     }
 
     private fun needAutoMasks(): Boolean {
@@ -819,32 +1187,33 @@ class MainActivity : ComponentActivity() {
 
     private fun syncGpuUniforms() {
         val source = photo ?: return
-        val isRaw = source.extension.lowercase() == "arw"
+        val isRaw = PhotoFormats.isRawFile(source)
         if (!GpuPreviewLifecycle.shouldPushUniforms(shouldUseGpu(), true, isRaw, input, output)) return
         val sourceSpace = input ?: return
         val targetSpace = output ?: return
+        val eff = effectiveParams()
         gpuController.updateUniforms(
             GpuUniformSnapshot.build(
                 inputSpace = sourceSpace,
                 outputSpace = targetSpace,
                 pipelineVersion = pipelineVersion,
                 isRaw = isRaw,
-                strength = strength,
-                exposure = ev,
-                contrast = contrast,
-                saturation = saturation,
-                vibrance = vibrance,
-                colorDensity = colorDensity,
-                highlightRolloff = highlightRolloff,
-                gamutCompression = gamutCompression,
-                highlights = highlights,
-                shadows = shadows,
-                manualWb = manualWb,
-                temperature = temperature,
-                tint = tint,
+                strength = eff.strength,
+                exposure = eff.exposure,
+                contrast = eff.contrast,
+                saturation = eff.saturation,
+                vibrance = eff.vibrance,
+                colorDensity = eff.colorDensity,
+                highlightRolloff = eff.highlightRolloff,
+                gamutCompression = eff.gamutCompression,
+                highlights = eff.highlights,
+                shadows = eff.shadows,
+                manualWb = eff.manualWhiteBalance,
+                temperature = eff.temperature,
+                tint = eff.tint,
                 asShotWhite = gpuAsShotWhite,
-                memoryHsl = memoryHsl,
-                masks = masks,
+                memoryHsl = eff.memoryHsl,
+                masks = eff.masks,
                 selectedMaskId = selectedMaskId,
                 showMaskOverlay = showMaskOverlay,
                 showOriginal = compareShowingOriginal,
@@ -857,7 +1226,7 @@ class MainActivity : ComponentActivity() {
                 viewHeight = currentZoomBounds.height,
                 imageWidth = if (currentZoomBounds.imageWidth > 0f) currentZoomBounds.imageWidth else gpuPreviewWidth.toFloat(),
                 imageHeight = if (currentZoomBounds.imageHeight > 0f) currentZoomBounds.imageHeight else gpuPreviewHeight.toFloat(),
-                filmEffects = filmEffects
+                filmEffects = eff.filmEffects
             )
         )
     }
@@ -865,10 +1234,11 @@ class MainActivity : ComponentActivity() {
     private fun currentGuidedKey(): String? {
         val src = photo?.path ?: return null
         val cube = lut?.path ?: return null
-        val wbActive = manualWb && (photo?.extension?.lowercase() == "arw" || pipelineVersion == 2)
-        val k = if (wbActive) temperature else 0f
-        val t = if (wbActive) tint else 0f
-        return "$src|$cube|$input|$output|$strength|$ev|$k|$t|$pipelineVersion|$highlightRolloff|$gamutCompression"
+        val eff = effectiveParams()
+        val wbActive = eff.manualWhiteBalance && (PhotoFormats.isRawFile(photo) || pipelineVersion == 2)
+        val k = if (wbActive) eff.temperature else 0f
+        val t = if (wbActive) eff.tint else 0f
+        return "$src|$cube|$input|$output|${eff.strength}|${eff.exposure}|$k|$t|$pipelineVersion|${eff.highlightRolloff}|${eff.gamutCompression}"
     }
 
     private fun scheduleGuidedRefresh() {
@@ -889,18 +1259,21 @@ class MainActivity : ComponentActivity() {
         val cube = lut ?: return
         val srcSpace = input ?: return
         val dstSpace = output ?: return
-        val amount = strength.toDouble(); val expVal = ev.toDouble()
+        val eff = effectiveParams()
+        val amount = eff.strength.toDouble(); val expVal = eff.exposure.toDouble()
         val versionValue = pipelineVersion.coerceIn(1, 2)
-        val wbActive = manualWb && (source.extension.lowercase() == "arw" || versionValue == 2)
-        val kelvin = if (wbActive) temperature.toDouble() else 0.0
-        val tintVal = if (wbActive) tint.toDouble() else 0.0
-        val phaseB = packPhaseBParams(highlightRolloff, gamutCompression, highlights, shadows, memoryHsl)
+        val wbActive = eff.manualWhiteBalance && (PhotoFormats.isRawFile(source) || versionValue == 2)
+        val kelvin = if (wbActive) eff.temperature.toDouble() else 0.0
+        val tintVal = if (wbActive) eff.tint.toDouble() else 0.0
+        val phaseB = packPhaseBParams(eff.highlightRolloff, eff.gamutCompression, eff.highlights, eff.shadows, eff.memoryHsl)
         val token = guidedGate.next()
         executor.execute {
             val job = NativeCore.createJob()
             try {
                 if (!guidedGate.isCurrent(token)) { NativeCore.cancelJob(job); return@execute }
-                val orient = ExifInterface(source.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1).coerceIn(1, 8)
+                val orient = runCatching {
+                    ExifInterface(source.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1).coerceIn(1, 8)
+                }.getOrDefault(1)
                 val res = NativeCore.extractGpuGuidedField(
                     job, source.path, cube.path, srcSpace, dstSpace,
                     amount, expVal, 800, orient, kelvin, tintVal, versionValue, phaseB
@@ -931,7 +1304,9 @@ class MainActivity : ComponentActivity() {
             val job = NativeCore.createJob()
             try {
                 if (!maskGate.isCurrent(token)) { NativeCore.cancelJob(job); return@execute }
-                val orient = ExifInterface(srcPath).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1).coerceIn(1, 8)
+                val orient = runCatching {
+                    ExifInterface(srcPath).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1).coerceIn(1, 8)
+                }.getOrDefault(1)
                 val res = NativeCore.extractGpuSceneMasks(job, srcPath, orient)
                 if (!maskGate.isCurrent(token)) return@execute
                 val dims = res[0] as IntArray
@@ -978,18 +1353,19 @@ class MainActivity : ComponentActivity() {
         val targetSpace = output ?: return
         if (!gpuPreviewActive) return
         val token = fullscreenGate.next()
-        val amount = strength.toDouble()
-        val expVal = ev.toDouble()
+        val eff = effectiveParams()
+        val amount = eff.strength.toDouble()
+        val expVal = eff.exposure.toDouble()
         val versionValue = pipelineVersion.coerceIn(1, 2)
-        val wbActive = manualWb && (source.extension.lowercase() == "arw" || versionValue == 2)
-        val kelvin = if (wbActive) temperature.toDouble() else 0.0
-        val tintVal = if (wbActive) tint.toDouble() else 0.0
-        val contrastVal = contrast.toDouble()
-        val satVal = saturation.toDouble()
-        val vibVal = if (versionValue == 2) vibrance.toDouble() else 0.0
-        val densVal = if (versionValue == 2) colorDensity.toDouble() else 0.0
-        val phaseB = if (versionValue == 2) packPhaseBAndDParams(highlightRolloff, gamutCompression, highlights, shadows, memoryHsl, filmEffects) else null
-        val activeMasks = if (versionValue == 2) masks.take(8) else emptyList()
+        val wbActive = eff.manualWhiteBalance && (PhotoFormats.isRawFile(source) || versionValue == 2)
+        val kelvin = if (wbActive) eff.temperature.toDouble() else 0.0
+        val tintVal = if (wbActive) eff.tint.toDouble() else 0.0
+        val contrastVal = eff.contrast.toDouble()
+        val satVal = eff.saturation.toDouble()
+        val vibVal = if (versionValue == 2) eff.vibrance.toDouble() else 0.0
+        val densVal = if (versionValue == 2) eff.colorDensity.toDouble() else 0.0
+        val phaseB = if (versionValue == 2) packPhaseBAndDParams(eff.highlightRolloff, eff.gamutCompression, eff.highlights, eff.shadows, eff.memoryHsl, eff.filmEffects) else null
+        val activeMasks = if (versionValue == 2) eff.masks.take(8) else emptyList()
         val maskArr = if (activeMasks.isNotEmpty()) packMaskLayers(activeMasks) else null
         val ovIdx = if (versionValue == 2 && showMaskOverlay) activeMasks.indexOfFirst { it.id == selectedMaskId } else -1
         val needOrig = !originalPreviewFine
@@ -999,7 +1375,9 @@ class MainActivity : ComponentActivity() {
             val job = NativeCore.createJob()
             try {
                 if (!fullscreenGate.isCurrent(token)) { NativeCore.cancelJob(job); return@execute }
-                val orient = ExifInterface(srcPath).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1).coerceIn(1, 8)
+                val orient = runCatching {
+                    ExifInterface(srcPath).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1).coerceIn(1, 8)
+                }.getOrDefault(1)
                 val finePrev = NativeCore.renderPreview(
                     job, srcPath, cubePath, sourceSpace, targetSpace,
                     amount, expVal, 1600, orient, kelvin, tintVal, contrastVal, satVal,
@@ -1079,15 +1457,16 @@ class MainActivity : ComponentActivity() {
         val captureScale = currentZoomTransform.scale
         val versionValue = pipelineVersion.coerceIn(1, 2)
         val useGpu = gpuPreviewActive && !fullscreenOpen
-        val amount = strength.toDouble(); val expVal = ev.toDouble()
-        val wbActive = manualWb && (source.extension.lowercase() == "arw" || versionValue == 2)
-        val kelvin = if (wbActive) temperature.toDouble() else 0.0
-        val tintVal = if (wbActive) tint.toDouble() else 0.0
-        val contrastVal = contrast.toDouble(); val satVal = saturation.toDouble()
-        val vibVal = if (versionValue == 2) vibrance.toDouble() else 0.0
-        val densVal = if (versionValue == 2) colorDensity.toDouble() else 0.0
-        val phaseB = if (versionValue == 2) packPhaseBAndDParams(highlightRolloff, gamutCompression, highlights, shadows, memoryHsl, filmEffects) else null
-        val activeMasks = if (versionValue == 2) masks.take(8) else emptyList()
+        val eff = effectiveParams()
+        val amount = eff.strength.toDouble(); val expVal = eff.exposure.toDouble()
+        val wbActive = eff.manualWhiteBalance && (PhotoFormats.isRawFile(source) || versionValue == 2)
+        val kelvin = if (wbActive) eff.temperature.toDouble() else 0.0
+        val tintVal = if (wbActive) eff.tint.toDouble() else 0.0
+        val contrastVal = eff.contrast.toDouble(); val satVal = eff.saturation.toDouble()
+        val vibVal = if (versionValue == 2) eff.vibrance.toDouble() else 0.0
+        val densVal = if (versionValue == 2) eff.colorDensity.toDouble() else 0.0
+        val phaseB = if (versionValue == 2) packPhaseBAndDParams(eff.highlightRolloff, eff.gamutCompression, eff.highlights, eff.shadows, eff.memoryHsl, eff.filmEffects) else null
+        val activeMasks = if (versionValue == 2) eff.masks.take(8) else emptyList()
         val maskArr = if (activeMasks.isNotEmpty()) packMaskLayers(activeMasks) else null
         val ovIdx = if (versionValue == 2 && showMaskOverlay) activeMasks.indexOfFirst { it.id == selectedMaskId } else -1
 
@@ -1095,7 +1474,9 @@ class MainActivity : ComponentActivity() {
             val job = NativeCore.createJob()
             try {
                 if (!tileGate.isCurrent(token)) { NativeCore.cancelJob(job); return@execute }
-                val orient = ExifInterface(source.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1).coerceIn(1, 8)
+                val orient = runCatching {
+                    ExifInterface(source.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1).coerceIn(1, 8)
+                }.getOrDefault(1)
                 if (useGpu) {
                     val res = NativeCore.extractGpuDetailTile(
                         job, source.path, orient, versionValue == 2,
@@ -1220,25 +1601,26 @@ class MainActivity : ComponentActivity() {
         val cube = lut ?: return
         val sourceSpace = input
         val targetSpace = output
-        if (sourceSpace !in listOf(0, 1) || targetSpace !in listOf(0, 2)) {
+        if (sourceSpace !in ColorSpaces.VALID_INPUT_IDS || targetSpace !in ColorSpaces.VALID_OUTPUT_IDS) {
             status = "请先指定 LUT 的输入和输出空间"; return
         }
-        if (source.extension.lowercase() != "arw" && sourceSpace != 0) {
-            status = "此 LUT 仅适用于 RAW 显影链路，请选择 sRGB 输入"; return
+        if (!PhotoFormats.isRawFile(source) && sourceSpace != 0) {
+            status = "此 Log LUT 仅适用于 RAW 显影链路；普通照片请选择 sRGB 输入"; return
         }
-        // Both previews and exports capture exactly the same settings on the UI thread.
-        val amount = strength.toDouble(); val exposure = ev.toDouble()
+        // Both previews and exports capture exactly the same effective settings on the UI thread.
+        val eff = effectiveParams()
+        val amount = eff.strength.toDouble(); val exposure = eff.exposure.toDouble()
         val versionValue = pipelineVersion.coerceIn(1, 2)
-        val wbActive = manualWb && (source.extension.lowercase() == "arw" || versionValue == 2)
-        val kelvin = if (wbActive) temperature.toDouble() else 0.0
-        val tintValue = if (wbActive) tint.toDouble() else 0.0
+        val wbActive = eff.manualWhiteBalance && (PhotoFormats.isRawFile(source) || versionValue == 2)
+        val kelvin = if (wbActive) eff.temperature.toDouble() else 0.0
+        val tintValue = if (wbActive) eff.tint.toDouble() else 0.0
         val needsOriginal = !export && !originalPreviewFine
         val quality = if (export) jpegQuality else 95
-        val contrastValue = contrast.toDouble(); val saturationValue = saturation.toDouble()
-        val vibranceValue = if (versionValue == 2) vibrance.toDouble() else 0.0
-        val densityValue = if (versionValue == 2) colorDensity.toDouble() else 0.0
-        val phaseBArray = if (versionValue == 2) packPhaseBAndDParams(highlightRolloff, gamutCompression, highlights, shadows, memoryHsl, filmEffects) else null
-        val activeMasks = if (versionValue == 2) masks.take(8) else emptyList()
+        val contrastValue = eff.contrast.toDouble(); val saturationValue = eff.saturation.toDouble()
+        val vibranceValue = if (versionValue == 2) eff.vibrance.toDouble() else 0.0
+        val densityValue = if (versionValue == 2) eff.colorDensity.toDouble() else 0.0
+        val phaseBArray = if (versionValue == 2) packPhaseBAndDParams(eff.highlightRolloff, eff.gamutCompression, eff.highlights, eff.shadows, eff.memoryHsl, eff.filmEffects) else null
+        val activeMasks = if (versionValue == 2) eff.masks.take(8) else emptyList()
         val maskArray = if (activeMasks.isNotEmpty()) packMaskLayers(activeMasks) else null
         val overlayIndex = if (!export && versionValue == 2 && showMaskOverlay) activeMasks.indexOfFirst { it.id == selectedMaskId } else -1
         val useGpuForPreview = !export && shouldUseGpu() && (preview == null || gpuSurfaceReady)
@@ -1254,8 +1636,8 @@ class MainActivity : ComponentActivity() {
             nativeJob = job
             if (!gate.isCurrent(token)) NativeCore.cancelJob(job)
             try {
-                val metadata = ExifInterface(source.path)
-                val orientation = metadata.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1).coerceIn(1, 8)
+                val metadata = runCatching { ExifInterface(source.path) }.getOrNull()
+                val orientation = metadata?.getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)?.coerceIn(1, 8) ?: 1
                 if (!export) {
                     if (useGpuForPreview) {
                         if (snapLutPath != cube.path) {
@@ -1379,7 +1761,7 @@ class MainActivity : ComponentActivity() {
                     for (tag in listOf(ExifInterface.TAG_MAKE, ExifInterface.TAG_MODEL, ExifInterface.TAG_DATETIME_ORIGINAL,
                         ExifInterface.TAG_DATETIME, ExifInterface.TAG_EXPOSURE_TIME, ExifInterface.TAG_F_NUMBER,
                         ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY)) {
-                        metadata.getAttribute(tag)?.let { result.setAttribute(tag, it) }
+                        metadata?.getAttribute(tag)?.let { result.setAttribute(tag, it) }
                     }
                     result.setAttribute(ExifInterface.TAG_ORIENTATION, "1")
                     result.setAttribute(ExifInterface.TAG_COLOR_SPACE, "1")
@@ -1401,12 +1783,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        videoEditor.pause()
+        super.onPause()
+    }
+
     override fun onStop() {
         persistSession()
         super.onStop()
     }
 
     override fun onDestroy() {
+        cancelBatchExport()
+        videoEditor.dispose()
         sourceInfoGate.cancel()
         tileGate.cancel()
         guidedGate.cancel()

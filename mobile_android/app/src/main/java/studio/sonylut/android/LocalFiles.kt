@@ -10,15 +10,16 @@ class LocalFiles(private val directory: File) {
     init { require(directory.isDirectory || directory.mkdirs()) }
 
     fun importPhoto(name: String, source: InputStream, cancelled: () -> Boolean): File {
-        val extension = name.substringAfterLast('.', "").lowercase()
-        if (extension !in setOf("arw", "jpg", "jpeg")) {
-            source.use { throw IllegalArgumentException("请选择 ARW 或 JPEG 照片") }
+        val rawExtension = name.substringAfterLast('.', "").lowercase().takeIf { name.contains('.') && it.isNotEmpty() }
+        if (rawExtension != null && rawExtension !in PhotoFormats.ALL_IMPORT_EXTENSIONS) {
+            source.use { throw IllegalArgumentException("暂不支持该照片格式，请选择主流相机 RAW 或 JPEG/HEIC/PNG/WebP 照片") }
         }
-        val destination = File(directory, "${UUID.randomUUID()}.$extension")
+        val tempFile = File(directory, "${UUID.randomUUID()}.${rawExtension ?: "bin"}")
+        var destination = tempFile
         try {
             source.use { input ->
-                destination.outputStream().use { output ->
-                    val buffer = ByteArray(256*1024)
+                tempFile.outputStream().use { output ->
+                    val buffer = ByteArray(256 * 1024)
                     var total = 0L
                     while (true) {
                         if (cancelled()) throw CancellationException("已取消导入")
@@ -31,14 +32,17 @@ class LocalFiles(private val directory: File) {
                     }
                 }
             }
-            val header = destination.inputStream().use { it.readLimited(4) }
-            val jpeg = header.size >= 3 && header[0] == 0xff.toByte() && header[1] == 0xd8.toByte() && header[2] == 0xff.toByte()
-            val tiff = header.contentEquals(byteArrayOf(0x49, 0x49, 0x2a, 0)) || header.contentEquals(byteArrayOf(0x4d, 0x4d, 0, 0x2a))
-            require(if (extension == "arw") tiff else jpeg) { "文件内容与照片类型不一致" }
+            val header = tempFile.inputStream().use { it.readLimited(64) }
+            val resolvedExt = PhotoFormats.resolveExtension(header, rawExtension)
+            if (rawExtension == null || resolvedExt != rawExtension) {
+                destination = File(directory, "${UUID.randomUUID()}.$resolvedExt")
+                check(tempFile.renameTo(destination)) { "无法整理临时照片文件" }
+            }
             if (cancelled()) throw CancellationException("已取消导入")
             return destination
         } catch (error: Throwable) {
-            destination.delete()
+            tempFile.delete()
+            if (destination != tempFile) destination.delete()
             throw error
         }
     }

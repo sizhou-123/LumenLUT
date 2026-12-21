@@ -43,4 +43,12 @@ class CreativeSettingsTest {
         assertEquals("人像暖色",updated.name);assertEquals(1,updated.input);assertEquals(2,updated.output)
         assertEquals("original cube",updated.file.readText())
     }
+    @Test fun presetPreservesMultiBrandLogInputSpace(){
+        val dir=folder.newFolder();val store=PresetStore(dir)
+        val s=SavedSession(lutId="apple.cube",input=9,output=0,pipelineVersion=2)
+        store.save("Apple Log",s)
+        val loaded=PresetStore(dir).entries().single()
+        assertEquals(9,loaded.settings.input)
+        assertEquals(0,loaded.settings.output)
+    }
 }

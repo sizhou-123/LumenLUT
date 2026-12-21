@@ -206,8 +206,9 @@ std::vector<unsigned char> rawExif(const RawImage& raw,int width,int height) {
     put16(8,42);put32(10,8);put16(14,4);
     auto entry=[&](size_t p,unsigned tag,unsigned type,unsigned count,unsigned value){put16(p,tag);put16(p+2,type);put32(p+4,count);put32(p+8,value);};
     auto ascii=[&](const std::string& value){unsigned offset=data.size()-6;data.insert(data.end(),value.begin(),value.end());data.push_back(0);return offset;};
-    entry(16,271,2,5,ascii("Sony"));
-    entry(28,272,2,raw.model.size()+1,ascii(raw.model));
+    const std::string makeStr = raw.make.empty() ? std::string("Camera") : raw.make;
+    entry(16,271,2,static_cast<unsigned>(makeStr.size()+1),ascii(makeStr));
+    entry(28,272,2,static_cast<unsigned>(raw.model.size()+1),ascii(raw.model));
     entry(40,274,3,1,1);
     const unsigned exifOffset=8+2+4*12+4;
     entry(52,34665,4,1,exifOffset);
@@ -232,6 +233,30 @@ bool isJpegFile(const std::string& source) {
     if(fread(magic,1,2,input.get())!=2) throw std::runtime_error("Empty photo");
     return magic[0]==255 && magic[1]==216;
 }
+JpegColorProfile detectJpegColorProfile(jpeg_decompress_struct& decoder) {
+    std::string combined;
+    for(auto* marker=decoder.marker_list;marker;marker=marker->next) {
+        if(marker->marker==JPEG_APP0+2 && marker->data_length>=14 && std::memcmp(marker->data,"ICC_PROFILE",11)==0) {
+            combined.append(reinterpret_cast<const char*>(marker->data+14),marker->data_length-14);
+        }
+    }
+    if(combined.empty()) return JpegColorProfile::Srgb;
+    auto containsAsciiOrUtf16=[&](const char* needle) {
+        if(combined.find(needle)!=std::string::npos) return true;
+        std::string utf16;
+        utf16.reserve(std::strlen(needle)*2);
+        for(const char* p=needle;*p;++p) { utf16.push_back('\0'); utf16.push_back(*p); }
+        return combined.find(utf16)!=std::string::npos;
+    };
+    const bool isSrgb=containsAsciiOrUtf16("sRGB");
+    if(!isSrgb && (containsAsciiOrUtf16("Display P3") || containsAsciiOrUtf16("DisplayP3") || containsAsciiOrUtf16("DCI-P3") || containsAsciiOrUtf16("P3-D65") || containsAsciiOrUtf16("P3D65"))) {
+        return JpegColorProfile::DisplayP3;
+    }
+    if(!isSrgb && (containsAsciiOrUtf16("Adobe RGB") || containsAsciiOrUtf16("AdobeRGB"))) {
+        return JpegColorProfile::AdobeRgb;
+    }
+    return JpegColorProfile::Srgb;
+}
 void decodeJpegBuffer(const std::string& source,int maximumEdge,bool draft,const std::atomic<bool>& cancelled,std::vector<unsigned char>& rgb,int& width,int& height,int* fullWidthOut=nullptr,int* fullHeightOut=nullptr) {
     auto input=std::unique_ptr<FILE,decltype(&fclose)>(fopen(source.c_str(),"rb"),fclose);
     if(!input) throw std::runtime_error("Cannot open photo");
@@ -244,15 +269,7 @@ void decodeJpegBuffer(const std::string& source,int maximumEdge,bool draft,const
     jpeg_stdio_src(&decoder,input.get());
     jpeg_save_markers(&decoder,JPEG_APP0+2,65535);
     jpeg_read_header(&decoder,TRUE);
-    bool hasProfile=false,srgbProfile=false;
-    for(auto* marker=decoder.marker_list;marker;marker=marker->next) {
-        if(marker->marker==JPEG_APP0+2 && marker->data_length>=14 && std::memcmp(marker->data,"ICC_PROFILE",11)==0) {
-            hasProfile=true;
-            const std::string content(reinterpret_cast<char*>(marker->data),marker->data_length);
-            srgbProfile=srgbProfile || (content.find("sRGB")!=std::string::npos || content.find(std::string("\0s\0R\0G\0B",8))!=std::string::npos);
-        }
-    }
-    if(hasProfile && !srgbProfile) {jpeg_destroy_decompress(&decoder);throw std::runtime_error("Only sRGB JPEG profiles are supported");}
+    const JpegColorProfile profile=detectJpegColorProfile(decoder);
     if(decoder.image_width==0 || decoder.image_height==0 || static_cast<size_t>(decoder.image_width)*decoder.image_height>100000000) {jpeg_destroy_decompress(&decoder);throw std::runtime_error("Photo dimensions unsupported");}
     if(fullWidthOut) *fullWidthOut=static_cast<int>(decoder.image_width);
     if(fullHeightOut) *fullHeightOut=static_cast<int>(decoder.image_height);
@@ -277,6 +294,9 @@ void decodeJpegBuffer(const std::string& source,int maximumEdge,bool draft,const
         jpeg_read_scanlines(&decoder,&row,1);
     }
     jpeg_finish_decompress(&decoder);jpeg_destroy_decompress(&decoder);
+    if(profile!=JpegColorProfile::Srgb) {
+        convertJpegRgbToSrgb(rgb.data(),static_cast<size_t>(width)*height,profile);
+    }
 }
 void decodeJpegCropBuffer(
     const std::string& source,
@@ -306,15 +326,7 @@ void decodeJpegCropBuffer(
     jpeg_stdio_src(&decoder,input.get());
     jpeg_save_markers(&decoder,JPEG_APP0+2,65535);
     jpeg_read_header(&decoder,TRUE);
-    bool hasProfile=false,srgbProfile=false;
-    for(auto* marker=decoder.marker_list;marker;marker=marker->next) {
-        if(marker->marker==JPEG_APP0+2 && marker->data_length>=14 && std::memcmp(marker->data,"ICC_PROFILE",11)==0) {
-            hasProfile=true;
-            const std::string content(reinterpret_cast<char*>(marker->data),marker->data_length);
-            srgbProfile=srgbProfile || (content.find("sRGB")!=std::string::npos || content.find(std::string("\0s\0R\0G\0B",8))!=std::string::npos);
-        }
-    }
-    if(hasProfile && !srgbProfile) {jpeg_destroy_decompress(&decoder);throw std::runtime_error("Only sRGB JPEG profiles are supported");}
+    const JpegColorProfile profile=detectJpegColorProfile(decoder);
     if(decoder.image_width==0 || decoder.image_height==0 || static_cast<size_t>(decoder.image_width)*decoder.image_height>100000000) {
         jpeg_destroy_decompress(&decoder);throw std::runtime_error("Photo dimensions unsupported");
     }
@@ -355,6 +367,9 @@ void decodeJpegCropBuffer(
     }
     jpeg_abort_decompress(&decoder);
     jpeg_destroy_decompress(&decoder);
+    if(profile!=JpegColorProfile::Srgb) {
+        convertJpegRgbToSrgb(cropRgb.data(),static_cast<size_t>(rawCropW)*rawCropH,profile);
+    }
 }
 Pixel rawXyzToAnalysisSrgb(const Pixel& xyz) {
     static const Matrix3 xyzToSrgbLin{{

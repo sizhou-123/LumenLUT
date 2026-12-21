@@ -1,14 +1,15 @@
 <div align="center">
 
-<img src="mobile_android/branding/app-icon-preview-256.png" alt="Sony LUT Studio Icon" width="112" height="112" />
+<img src="mobile_android/branding/app-icon-preview-256.png" alt="光匣 LumenLUT Icon" width="112" height="112" />
 
-# Sony LUT Studio
+# 光匣 · LumenLUT
 
-**面向 Sony α 摄影师的 Android 离线 RAW / 3D LUT 专业调色与成片工作室**  
+**面向全品牌相机与手机摄影师的 Android 离线 RAW / 3D LUT 专业调色与成片工作室**  
+（原名 Sony LUT Studio，保留原包名 `studio.sonylut.android` 以支持覆盖升级）  
 兼含 Windows / Python 离线 LUT 分析、机身配方反推与共享色彩契约引擎
 
 [![CI](https://github.com/sizhou-123/sony-lut-studio/actions/workflows/phase-checks.yml/badge.svg)](https://github.com/sizhou-123/sony-lut-studio/actions/workflows/phase-checks.yml)
-![Android Version](https://img.shields.io/badge/Android-v0.8.2%20(code%2027)-0078D4)
+![Android Version](https://img.shields.io/badge/Android-v0.9.2%20(code%2030)-0078D4)
 ![C++20 / NDK](https://img.shields.io/badge/Native-C%2B%2B20%20%7C%20NDK%2028%20%7C%20GLES%203.0-5C2D91)
 ![Python](https://img.shields.io/badge/Python-3.11%2B%20%7C%20v0.4.0-3776AB)
 ![License](https://img.shields.io/badge/License-MIT-2EA043)
@@ -19,10 +20,10 @@
 
 ## 项目简介
 
-**Sony LUT Studio** 围绕 Sony α 相机（特别是 ILCE-7CM2 / A7C II）打造两套相互兼容的本地色彩工作流：
+**光匣 · LumenLUT**（原名 Sony LUT Studio）围绕全品牌相机与手机摄影工作流打造两套相互兼容的本地色彩引擎：
 
-1. **Android 本地摄影调色与成片主线（[`mobile_android/`](mobile_android/README.md)，本地 `0.8.2` / `versionCode 27`）**：
-   配合 Sony Creators' App 导片后的移动修图场景——用户在手机上手动选择 ARW RAW 或 JPEG 照片与 `.cube` 3D LUT，通过 **OpenGL ES 3.0 GPU 实时预览**（自动 CPU 回退）与 **C++20 原生色彩引擎**（LibRaw + libjpeg-turbo）进行电影级调色、智能分区蒙版与光学胶片氛围渲染，并导出带 sRGB ICC 与 EXIF 元数据的全尺寸 `4:4:4` JPEG 至系统相册 `Pictures/SonyLUTStudio`。
+1. **Android 本地摄影/视频调色与成片主线（[`mobile_android/`](mobile_android/README.md)，`v0.9.2` / `versionCode 30`，正式 Release 签名）**：
+   支持索尼 `.ARW`、佳能 `.CR2/.CR3`、尼康 `.NEF/.NRW`、富士 `.RAF`、松下 `.RW2`、奥林巴斯 `.ORF`、徕卡/宾得/哈苏/适马/手机 `.DNG/.PEF/.3FR/.X3F` 等 25 种 RAW，以及 **HEIC / HEIF / PNG / WebP / JPEG**（含 Display P3 / Adobe RGB 广色域自动转换）与系统相册直达；同时提供 **照片 + 视频双模式**、多品牌 Log 输入（Sony S-Log3 / Canon Log 2 & 3 / Nikon N-Log / Fuji F-Log & F-Log2 / Lumix V-Log / Apple Log）、单滑块 + 逐项眼睛隐藏 UI、视频一级校色/起止裁剪/非 AAC 音轨自动转码、批量套用导出、可开关 RGB 直方图/亮度波形、LUT 批量/ZIP 导入与版本化预设 JSON 备份。照片导出至 `Pictures/LumenLUT`，视频导出至 `Movies/LumenLUT`。
 2. **Windows / Python 离线 LUT 分析与共享契约内核（[`desktop_windows/`](desktop_windows/)、[`shared/`](shared/)）**：
    提供 4 份Draft 2020-12 版本化 JSON Schema 契约、A7C II 机身参数空间定义、离线 3D LUT 色彩分析器（`sony-lut-analyze`，输出 Picture Profile / Creative Look 候选配方）、封闭式校准优化器（`sony-lut-calibrate`）以及可选的 Sony CrSDK C++20 相机通信桥（`desktop_windows/crsdk_bridge/`）。
 

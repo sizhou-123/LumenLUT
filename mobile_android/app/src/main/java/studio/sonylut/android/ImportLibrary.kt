@@ -10,7 +10,7 @@ import java.util.UUID
 import java.util.concurrent.CancellationException
 
 enum class AssetKind(val folder: String, val extensions: Set<String>) {
-    PHOTO("photos", setOf("arw", "jpg", "jpeg")), LUT("luts", setOf("cube"))
+    PHOTO("photos", PhotoFormats.STORED_PHOTO_EXTENSIONS), LUT("luts", setOf("cube"))
 }
 
 data class SavedAsset(
@@ -30,7 +30,8 @@ data class SavedSession(
     val highlights: Float = 0f, val shadows: Float = 0f,
     val memoryHsl: MemoryHslState = MemoryHslState(),
     val masks: List<MaskLayerState> = emptyList(),
-    val filmEffects: FilmEffectsState = FilmEffectsState()
+    val filmEffects: FilmEffectsState = FilmEffectsState(),
+    val hiddenParams: Set<String> = emptySet()
 )
 
 /** Private, durable copies; cache cleanup must never touch these directories. */
@@ -44,8 +45,8 @@ class ImportLibrary(private val root: File) {
             .map { file ->
                 val meta = readProperties(File(file.parentFile, "${file.name}.properties"))
                 SavedAsset(file.name, meta.getProperty("name") ?: file.name, kind, file,
-                    meta.getProperty("input")?.toIntOrNull()?.takeIf { it in listOf(0, 1) },
-                    meta.getProperty("output")?.toIntOrNull()?.takeIf { it in listOf(0, 2) },
+                    meta.getProperty("input")?.toIntOrNull()?.takeIf { it in ColorSpaces.VALID_INPUT_IDS },
+                    meta.getProperty("output")?.toIntOrNull()?.takeIf { it in ColorSpaces.VALID_OUTPUT_IDS },
                     meta.getProperty("favorite")=="true",meta.getProperty("category").orEmpty())
             }
     }
@@ -134,6 +135,7 @@ class ImportLibrary(private val root: File) {
             setProperty("vibrance", session.vibrance.toString()); setProperty("colorDensity", session.colorDensity.toString())
             writePhaseBProperties(this, session)
             writePhaseDProperties(this, session.filmEffects)
+            setProperty("hiddenParams", encodeHiddenParams(session.hiddenParams))
         })
     }
 
@@ -148,8 +150,8 @@ class ImportLibrary(private val root: File) {
         SavedSession(
             photoId = p.getProperty("photo")?.takeIf { validId(it, AssetKind.PHOTO) && File(File(root, "photos"), it).isFile },
             lutId = p.getProperty("lut")?.takeIf { validId(it, AssetKind.LUT) && File(File(root, "luts"), it).isFile },
-            input = p.getProperty("input")?.toIntOrNull()?.takeIf { it in listOf(0, 1) },
-            output = p.getProperty("output")?.toIntOrNull()?.takeIf { it in listOf(0, 2) },
+            input = p.getProperty("input")?.toIntOrNull()?.takeIf { it in ColorSpaces.VALID_INPUT_IDS },
+            output = p.getProperty("output")?.toIntOrNull()?.takeIf { it in ColorSpaces.VALID_OUTPUT_IDS },
             strength = number("strength", 1f, 0f..1f), exposure = number("exposure", 0f, -4f..4f),
             manualWhiteBalance = p.getProperty("manualWhiteBalance") == "true",
             temperature = number("temperature", 5500f, 2000f..10000f), tint = number("tint", 0f, -100f..100f),
@@ -160,12 +162,13 @@ class ImportLibrary(private val root: File) {
             highlightRolloff = phaseB.highlightRolloff, gamutCompression = phaseB.gamutCompression,
             highlights = phaseB.highlights, shadows = phaseB.shadows,
             memoryHsl = phaseB.memoryHsl, masks = phaseB.masks,
-            filmEffects = phaseD
+            filmEffects = phaseD,
+            hiddenParams = decodeHiddenParams(p.getProperty("hiddenParams"))
         )
     }
 
     private fun validId(id: String, kind: AssetKind): Boolean =
-        id.matches(Regex("[A-Za-z0-9-]+\\.[A-Za-z]+")) && id.substringAfterLast('.').lowercase() in kind.extensions
+        id.matches(Regex("[A-Za-z0-9-]+\\.[A-Za-z0-9]+")) && id.substringAfterLast('.').lowercase() in kind.extensions
 
     private fun readProperties(file: File): Properties = Properties().apply {
         if (file.isFile) try { file.inputStream().use { load(it) } } catch (_: java.io.IOException) { clear() }

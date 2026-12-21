@@ -7,6 +7,7 @@
 namespace sony {
 struct RawImage {
     std::unique_ptr<libraw_processed_image_t, void(*)(libraw_processed_image_t*)> pixels{nullptr, LibRaw::dcraw_clear_mem};
+    std::string make;
     std::string model;
     int originalFlip = 0;
     time_t timestamp=0;

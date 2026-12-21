@@ -1,6 +1,44 @@
 # 更新日志（Changelog）
 
-本文件记录 Sony LUT Studio 的关键版本演进。更细粒度的开发过程与单轮验证证据见 [PROJECT_STATUS.md](PROJECT_STATUS.md) 与 [PHASE_HANDOFF.md](PHASE_HANDOFF.md)。
+本文件记录 **光匣 · LumenLUT**（原 Sony LUT Studio）的关键版本演进。更细粒度的开发过程与单轮验证证据见 [PROJECT_STATUS.md](PROJECT_STATUS.md) 与 [PHASE_HANDOFF.md](PHASE_HANDOFF.md)。
+
+---
+
+## [0.9.2] - 2026-12-21 · 正式 Release 签名、视频核心调色/起止裁剪与照片 M3 工作流
+
+### 正式签名与发布工程
+- 版本号升级至 **`0.9.2`（`versionCode = 30`）**，切换为独立正式 Release Keystore（APK Signature Scheme v3 验证通过，证书与口令隔离于仓库外）。
+- 固化内部完整包（`LumenLUT-0.9.2-release.apk`）与公开纯净开源包（`LumenLUT-0.9.2-opensource-release.apk`，`-PexcludeBundledLuts=true`）双轨构建；新增结构化真机验收表 [`docs/HARDWARE_VERIFICATION_MATRIX.md`](docs/HARDWARE_VERIFICATION_MATRIX.md)。
+
+### 视频核心调色、起止裁剪与导出可靠性
+- **独立精简视频单 Pass Shader**（`GpuShaders.VIDEO_COLOR_GLSL` / `VideoGl.kt`）：支持多品牌 Log 输入空间（sRGB + 7 种品牌 Log）与一级校色（LUT 强度、曝光、对比度、高光、阴影、饱和度、自然饱和度、色温、色调），沿用「单滑块 + 横向参数栏 + 逐项眼睛隐藏」，保证预览/播放与 MP4 导出逐帧一致（隐藏项导出不生效）。
+- **视频起止时间裁剪**（`VideoTrimRange`）：新增双滑块起止裁剪条与区间循环预览，导出按裁剪区间重基准单调 PTS。
+- **导出可靠性与音轨兜底**：支持进度条、取消与失败重试；非 AAC 音轨导出时自动转码为 AAC 保留声音，杜绝静默丢音轨。
+
+### 照片端 M3 工作流（按确认排序）
+1. **批量套用与批量导出**（`BatchPhotoExport.kt`）：支持多选照片串行导出当前调色/LUT，内置内存释放、实时进度、取消与失败清单。
+2. **可开关 RGB 直方图 / 亮度波形**（`ImageScope.kt`）：预览工具条支持 `直方图 → RGB → 波形 → 关` 切换，后台降采样计算不卡滑块拖动。
+3. **LUT 批量/ZIP 导入与预设 JSON 备份**（`PresetBackup.kt`）：支持多文件 `.cube` / `.zip` 批量导入（含路径穿越防护）与版本化 `schemaVersion = 1` 预设 JSON 导出/导入备份。
+
+---
+
+## [0.9.1] - 2026-12-20 · 光匣双线合流（照片 + 视频双模式与单滑块/眼睛隐藏 UI）
+
+- 合流「光匣 · LumenLUT」全品牌 RAW/广色域/7 种 Log 引擎与视频模式、单滑块+逐项眼睛隐藏 UI（导出不生效）。
+
+---
+
+## [0.9.0] - 2026-12-20 · 光匣 · LumenLUT 更名与全品牌相机/手机适配
+
+### 品牌升级
+- 更名为 **光匣 · LumenLUT**（桌面名称中文「光匣」、英文「LumenLUT」），**保留原包名 `studio.sonylut.android`** 支持覆盖升级并保留用户已导入的 LUT 与个人预设。
+- 导出相册目录与文件名前缀更新为 `Pictures/LumenLUT` 与 `LumenLUT_*`；更新首页、开屏动画、调色台默认标题与空状态文案，全面去除 Sony 专属限制表述。
+
+### 全品牌相机与手机适配
+- **全品牌 RAW 解码与 EXIF**：新增 `PhotoFormats.kt` 统一管理 25 种 RAW 扩展名与文件头魔数校验，支持佳能 CR2/CR3、尼康 NEF/NRW、索尼 ARW/SRF/SR2、富士 RAF、松下 RW2、奥林巴斯 ORF、徕卡/宾得/哈苏/适马/手机 DNG/PEF/3FR/X3F 等；导出 EXIF 写入真实 `raw.make` 品牌；修复 `ImportLibrary.validId` 支持带数字扩展名；缺失 `cam_xyz` 时安全回退相机白平衡并限幅 `linearScale`。
+- **手机格式与广色域 JPEG**：新增 `PhotoTranscoder.kt` 支持 HEIC/HEIF/HIF/PNG/WebP 自动转码为标准 sRGB JPEG 并保留 EXIF；支持无扩展名 URI 文件头嗅探；C++ 原生解码移除 sRGB-only 限制，支持 **Display P3 / Adobe RGB (1998)** ICC 自动转 sRGB。
+- **7 种新增品牌 Log 色彩空间（C++ / GLSL 同步）**：新增 Canon Log 2/3、Nikon N-Log、Fujifilm F-Log / F-Log2、Panasonic V-Log、Apple Log，修复 `renderV2` 与 GPU Shader 中硬编码 S-Log3 的缺陷；保留原有 `v1` 索尼管线零回归（4680 组参考色块最大误差 `8.79676755e-10`）；输入空间条改为横向可滚动胶囊芯片。
+- **系统相册分享/打开**：Manifest 新增 `singleTop` 与 `ACTION_SEND` / `ACTION_VIEW`，支持从手机相册或文件管理器直接分享/打开照片进入调色台。
 
 ---
 

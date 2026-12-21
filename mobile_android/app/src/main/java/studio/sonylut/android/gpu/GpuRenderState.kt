@@ -1,5 +1,6 @@
 package studio.sonylut.android.gpu
 
+import studio.sonylut.android.ColorSpaces
 import studio.sonylut.android.FilmEffectsState
 import studio.sonylut.android.MaskLayerState
 import studio.sonylut.android.MemoryHslState
@@ -313,8 +314,8 @@ internal object GpuPreviewLifecycle {
     ): Boolean =
         shouldUseGpu &&
             hasPhoto &&
-            inputSpace in listOf(0, 1) &&
-            outputSpace in listOf(0, 2) &&
+            inputSpace in ColorSpaces.VALID_INPUT_IDS &&
+            outputSpace in ColorSpaces.VALID_OUTPUT_IDS &&
             (isRaw || inputSpace == 0)
 
     fun isPreviewActive(

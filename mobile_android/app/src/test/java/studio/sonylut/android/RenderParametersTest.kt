@@ -5,9 +5,11 @@ import org.junit.Test
 
 class RenderParametersTest {
     @Test fun jpegRejectsLogLut() {
-        val parameters = RenderParameters(InputSpace.SLOG3_SGAMUT3_CINE, OutputSpace.SRGB)
-        assertThrows(IllegalArgumentException::class.java) { parameters.validateFor(PhotoKind.JPEG) }
-        parameters.validateFor(PhotoKind.RAW)
+        for (space in InputSpace.entries.filter { it != InputSpace.SRGB }) {
+            val parameters = RenderParameters(space, OutputSpace.SRGB)
+            assertThrows(IllegalArgumentException::class.java) { parameters.validateFor(PhotoKind.JPEG) }
+            parameters.validateFor(PhotoKind.RAW)
+        }
     }
     @Test fun rejectsInvalidStrengthAndExposure() {
         for (strength in listOf(-0.1, 1.1, Double.NaN, Double.POSITIVE_INFINITY)) {

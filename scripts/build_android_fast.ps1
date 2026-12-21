@@ -24,7 +24,7 @@ if (Test-Path $gradleFile) {
 }
 
 if ([string]::IsNullOrWhiteSpace($OutDir)) {
-    $OutDir = Join-Path $repo "dist\android-$versionName-phase-c"
+    $OutDir = Join-Path $repo "dist\android-$versionName-lumenlut"
 }
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 
@@ -75,14 +75,14 @@ try {
     $elapsedSec = [Math]::Round($sw.Elapsed.TotalSeconds, 3)
 
     $apkSrc = 'app\build\outputs\apk\debug\app-debug.apk'
-    $apkName = if ($Mode -eq 'quick') { "SonyLUTStudio-$versionName-quick-arm64-debug.apk" } else { "SonyLUTStudio-$versionName-debug.apk" }
+    $apkName = if ($Mode -eq 'quick') { "LumenLUT-$versionName-quick-arm64-debug.apk" } else { "LumenLUT-$versionName-debug.apk" }
     $apkDst = Join-Path $OutDir $apkName
     Copy-Item -LiteralPath $apkSrc -Destination $apkDst -Force
 
     if ($Mode -eq 'full') {
         $testApkSrc = 'app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk'
         if (Test-Path $testApkSrc) {
-            Copy-Item -LiteralPath $testApkSrc -Destination (Join-Path $OutDir "SonyLUTStudio-$versionName-androidTest.apk") -Force
+            Copy-Item -LiteralPath $testApkSrc -Destination (Join-Path $OutDir "LumenLUT-$versionName-androidTest.apk") -Force
         }
         $snaps = 'app\src\test\snapshots\images'
         $snapCopies = @{

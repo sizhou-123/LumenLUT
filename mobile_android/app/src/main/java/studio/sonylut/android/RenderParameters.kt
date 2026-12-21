@@ -1,7 +1,17 @@
 package studio.sonylut.android
 
 /** Explicit spaces are required before any LUT operation. */
-enum class InputSpace { SRGB, SLOG3_SGAMUT3_CINE }
+enum class InputSpace {
+    SRGB,
+    SLOG3_SGAMUT3_CINE,
+    CANON_LOG2,
+    CANON_LOG3,
+    NIKON_NLOG,
+    FUJI_FLOG,
+    FUJI_FLOG2,
+    PANASONIC_VLOG,
+    APPLE_LOG
+}
 enum class OutputSpace { SRGB, REC709_GAMMA24 }
 enum class PhotoKind { JPEG, RAW }
 

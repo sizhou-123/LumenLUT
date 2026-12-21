@@ -178,5 +178,122 @@ int main() {
         check(std::abs(wp4001[c]-wp4000[c])<0.01);
     }
 
+    // Multi-brand Log spaces (Canon Log 2/3, Nikon N-Log, Fuji F-Log/F-Log2, Lumix V-Log, Apple Log).
+    const std::vector<sony::Space> newLogSpaces{
+        sony::Space::CanonLog2,
+        sony::Space::CanonLog3,
+        sony::Space::NLog,
+        sony::Space::FLog,
+        sony::Space::FLog2,
+        sony::Space::VLog,
+        sony::Space::AppleLog,
+    };
+    const sony::Pixel gray18Xyz = sony::decode({0.18, 0.18, 0.18}, sony::Space::Gamma24);
+    for (sony::Space sp : newLogSpaces) {
+        check(sony::isValidInputSpace(sp));
+        check(sony::isLogSpace(sp));
+        const sony::Pixel testSamples[] = {
+            {0.02, 0.02, 0.02},
+            {0.18, 0.18, 0.18},
+            {0.45, 0.25, 0.15},
+            {0.90, 0.90, 0.90},
+        };
+        for (const auto& s : testSamples) {
+            const auto enc = sony::encode(s, sp);
+            const auto dec = sony::decode(enc, sp);
+            for (int c = 0; c < 3; ++c) {
+                check(std::isfinite(enc[c]) && std::isfinite(dec[c]));
+                check(std::abs(dec[c] - s[c]) < 1e-6);
+            }
+        }
+        const auto midEnc = sony::encode({0.18 * 0.95047, 0.18, 0.18 * 1.08883}, sp);
+        for (int c = 0; c < 3; ++c) {
+            check(midEnc[c] > 0.25 && midEnc[c] < 0.65);
+        }
+        const auto compressed = sony::compressGamutLinear({0.8, 0.1, 0.02}, sp, 1.0);
+        for (int c = 0; c < 3; ++c) check(std::isfinite(compressed[c]));
+        const auto logRendered = sony::renderV2(gray18Xyz, cube, sp, sony::Space::Srgb, 1.0, 0.0, 1.0, 0.35);
+        const auto srgbRendered = sony::renderV2(gray18Xyz, cube, sony::Space::Srgb, sony::Space::Srgb, 1.0, 0.0, 1.0, 0.35);
+        double maxDiff = 0.0;
+        for (int c = 0; c < 3; ++c) {
+            check(std::isfinite(logRendered[c]));
+            maxDiff = std::max(maxDiff, std::abs(logRendered[c] - srgbRendered[c]));
+        }
+        check(maxDiff > 0.02);
+    }
+    check(sony::isValidInputSpace(sony::Space::Srgb));
+    check(sony::isValidInputSpace(sony::Space::Slog3));
+    check(!sony::isValidInputSpace(sony::Space::Gamma24));
+    check(!sony::isValidInputSpace(static_cast<sony::Space>(99)));
+
+    // Wide-gamut Display P3 and Adobe RGB ICC JPEG conversion checks.
+    {
+        const auto dir = std::filesystem::current_path() / "lumenlut_icc_test";
+        std::filesystem::create_directories(dir);
+        const auto cubePath = (dir / "id.cube").string();
+        std::ofstream(cubePath) << "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
+        auto writeTaggedJpeg = [](const std::string& path, const std::string& desc, unsigned char r, unsigned char g, unsigned char b) {
+            jpeg_compress_struct cinfo{};
+            jpeg_error_mgr jerr{};
+            cinfo.err = jpeg_std_error(&jerr);
+            jpeg_create_compress(&cinfo);
+            FILE* fp = fopen(path.c_str(), "wb");
+            check(fp != nullptr);
+            jpeg_stdio_dest(&cinfo, fp);
+            cinfo.image_width = 8; cinfo.image_height = 8; cinfo.input_components = 3; cinfo.in_color_space = JCS_RGB;
+            jpeg_set_defaults(&cinfo); jpeg_set_quality(&cinfo, 100, TRUE);
+            for (int c = 0; c < 3; ++c) { cinfo.comp_info[c].h_samp_factor = 1; cinfo.comp_info[c].v_samp_factor = 1; }
+            jpeg_start_compress(&cinfo, TRUE);
+            if (!desc.empty()) {
+                std::string marker("ICC_PROFILE\0\x01\x01", 14);
+                marker += desc;
+                jpeg_write_marker(&cinfo, JPEG_APP0 + 2, reinterpret_cast<const JOCTET*>(marker.data()), static_cast<unsigned>(marker.size()));
+            }
+            std::vector<unsigned char> row(8 * 3);
+            for (int x = 0; x < 8; ++x) { row[x * 3] = r; row[x * 3 + 1] = g; row[x * 3 + 2] = b; }
+            for (int y = 0; y < 8; ++y) { unsigned char* ptr = row.data(); jpeg_write_scanlines(&cinfo, &ptr, 1); }
+            jpeg_finish_compress(&cinfo); jpeg_destroy_compress(&cinfo); fclose(fp);
+        };
+        std::atomic<bool> cancel{false};
+        sony::ImageParameters p; p.version = sony::PipelineVersion::V2; p.maximumEdge = 8;
+        const auto srgbGreen = (dir / "srgb_green.jpg").string();
+        const auto p3Green = (dir / "p3_green.jpg").string();
+        const auto adobeGreen = (dir / "adobe_green.jpg").string();
+        const auto p3Gray = (dir / "p3_gray.jpg").string();
+        const auto srgbGray = (dir / "srgb_gray.jpg").string();
+        writeTaggedJpeg(srgbGreen, "", 0, 220, 0);
+        writeTaggedJpeg(p3Green, "Display P3", 0, 220, 0);
+        writeTaggedJpeg(adobeGreen, "Adobe RGB (1998)", 0, 220, 0);
+        writeTaggedJpeg(srgbGray, "", 128, 128, 128);
+        writeTaggedJpeg(p3Gray, "Display P3", 128, 128, 128);
+
+        const auto pvSrgbG = sony::renderPreview(srgbGreen, cubePath, p, cancel);
+        const auto pvP3G = sony::renderPreview(p3Green, cubePath, p, cancel);
+        const auto pvAdobeG = sony::renderPreview(adobeGreen, cubePath, p, cancel);
+        // Pure green in P3/Adobe RGB expands beyond sRGB green primary; red stays clamped or negative-clamped to 0, blue differs from plain sRGB.
+        check(pvP3G.rgba[1] >= pvSrgbG.rgba[1]);
+        check(std::abs(int(pvP3G.rgba[2]) - int(pvSrgbG.rgba[2])) <= 12);
+        // Check a saturated red-orange to ensure gamut conversion shifts channels relative to untagged sRGB.
+        const auto srgbRed = (dir / "srgb_red.jpg").string();
+        const auto p3Red = (dir / "p3_red.jpg").string();
+        const auto adobeRed = (dir / "adobe_red.jpg").string();
+        writeTaggedJpeg(srgbRed, "", 200, 80, 40);
+        writeTaggedJpeg(p3Red, "Display P3", 200, 80, 40);
+        writeTaggedJpeg(adobeRed, "Adobe RGB (1998)", 200, 80, 40);
+        const auto pvSrgbR = sony::renderPreview(srgbRed, cubePath, p, cancel);
+        const auto pvP3R = sony::renderPreview(p3Red, cubePath, p, cancel);
+        const auto pvAdobeR = sony::renderPreview(adobeRed, cubePath, p, cancel);
+        check(std::abs(int(pvP3R.rgba[0]) - int(pvSrgbR.rgba[0])) >= 5);
+        check(std::abs(int(pvAdobeR.rgba[0]) - int(pvSrgbR.rgba[0])) >= 5);
+
+        const auto pvSrgbGr = sony::renderPreview(srgbGray, cubePath, p, cancel);
+        const auto pvP3Gr = sony::renderPreview(p3Gray, cubePath, p, cancel);
+        for (int c = 0; c < 3; ++c) {
+            check(std::abs(int(pvP3Gr.rgba[c]) - int(pvSrgbGr.rgba[c])) <= 2);
+        }
+        (void)pvAdobeG;
+        std::filesystem::remove_all(dir);
+    }
+
     std::cout<<"Parser and pipeline checks passed\n";
 }

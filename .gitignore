@@ -30,3 +30,9 @@ Thumbs.db
 *.pyo
 *.apk
 *.aab
+
+# Signing secrets (never commit keystores or passwords)
+*.jks
+*.keystore
+*.p12
+signing.properties

@@ -1,10 +1,20 @@
 #include "raw_decoder.h"
-#include <stdexcept>
+#include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <stdexcept>
 namespace sony {
 namespace {
 void checked(int status) {
     if(status!=LIBRAW_SUCCESS) throw std::runtime_error(libraw_strerror(status));
+}
+std::string trimAscii(const char* rawStr) {
+    if(!rawStr) return {};
+    std::string s(rawStr);
+    while(!s.empty() && (s.back()=='\0' || std::isspace(static_cast<unsigned char>(s.back())))) s.pop_back();
+    size_t start=0;
+    while(start<s.size() && std::isspace(static_cast<unsigned char>(s[start]))) ++start;
+    return s.substr(start);
 }
 }
 RawImage decodeRaw(const std::string& path, double temperature, double tint, const std::atomic<bool>* cancelled, bool draft, bool highlightRecovery) {
@@ -31,18 +41,26 @@ RawImage decodeRaw(const std::string& path, double temperature, double tint, con
         const double x=t<=4000 ? -.2661239e9/(t*t*t)-.2343580e6/(t*t)+.8776956e3/t+.179910 : -3.0258469e9/(t*t*t)+2.1070379e6/(t*t)+.2226347e3/t+.240390;
         const double y=t<=2222 ? -1.1063814*x*x*x-1.34811020*x*x+2.18555832*x-.20219683 : (t<=4000 ? -.9549476*x*x*x-1.37418593*x*x+2.09137015*x-.16748867 : 3.0817580*x*x*x-5.87338670*x*x+3.75112997*x-.37001483);
         const double white[3]={x/y,1,(1-x-y)/y};
+        bool matrixOk=true;
+        float candidateMul[4]{};
         for(int channel=0;channel<3;++channel) {
             double response=0;
             for(int axis=0;axis<3;++axis) response+=raw.imgdata.color.cam_xyz[channel][axis]*white[axis];
-            if(!(response>0) || !std::isfinite(response)) throw std::runtime_error("Camera white balance matrix unavailable");
-            p.user_mul[channel]=static_cast<float>(1/response);
+            if(!(response>0) || !std::isfinite(response)) { matrixOk=false; break; }
+            candidateMul[channel]=static_cast<float>(1/response);
         }
-        p.user_mul[1]*=static_cast<float>(std::exp2(-tint/100));
-        p.user_mul[3]=p.user_mul[1];
-        p.use_camera_wb=0;
+        if(matrixOk) {
+            candidateMul[1]*=static_cast<float>(std::exp2(-tint/100));
+            candidateMul[3]=candidateMul[1];
+            for(int c=0;c<4;++c) p.user_mul[c]=candidateMul[c];
+            p.use_camera_wb=0;
+        } else {
+            p.use_camera_wb=1;
+        }
     }
     RawImage result;
-    result.model=raw.imgdata.idata.model;
+    result.make=trimAscii(raw.imgdata.idata.make);
+    result.model=trimAscii(raw.imgdata.idata.model);
     result.timestamp=raw.imgdata.other.timestamp;
     result.originalFlip=raw.imgdata.sizes.flip;
     if(raw.imgdata.color.cam_mul[0]>0 && raw.imgdata.color.cam_mul[1]>0 && raw.imgdata.color.cam_mul[2]>0) {
@@ -62,9 +80,10 @@ RawImage decodeRaw(const std::string& path, double temperature, double tint, con
         double minPre=1.0;
         for(int c=0;c<4;++c) {
             const double pm=raw.imgdata.color.pre_mul[c];
-            if(pm>1e-6 && pm<minPre) minPre=pm;
+            if(std::isfinite(pm) && pm>1e-6 && pm<minPre) minPre=pm;
         }
-        result.linearScale=1.0/minPre;
+        const double scale=1.0/minPre;
+        result.linearScale=std::isfinite(scale) ? std::clamp(scale,1.0,16.0) : 1.0;
     } else {
         result.linearScale=1.0;
     }

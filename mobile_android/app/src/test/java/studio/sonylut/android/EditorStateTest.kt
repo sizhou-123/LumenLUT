@@ -18,8 +18,16 @@ class EditorStateTest {
     @Test fun unsupportedSpaceCodesAreBlocked() {
         val valid = EditorState(photoName="a.arw", lutName="a.cube", raw=true, input=1, output=2)
         assertTrue(valid.canRender)
-        assertFalse(valid.copy(input=5).canRender)
+        assertFalse(valid.copy(input=2).canRender)
+        assertFalse(valid.copy(input=99).canRender)
         assertFalse(valid.copy(output=1).canRender)
+    }
+    @Test fun allMultiBrandLogSpacesRequireRaw() {
+        for (logId in ColorSpaces.VALID_INPUT_IDS.filter { it != 0 }) {
+            assertTrue(ColorSpaces.isLogInput(logId))
+            assertTrue(EditorState(photoName="raw.cr3", lutName="lut.cube", raw=true, input=logId, output=0).canRender)
+            assertFalse(EditorState(photoName="img.jpg", lutName="lut.cube", raw=false, input=logId, output=0).canRender)
+        }
     }
     @Test fun failuresOfferUsefulChineseDirections() {
         assertTrue(editorFailure(SecurityException()).contains("重新选择"))

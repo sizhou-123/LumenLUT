@@ -1,8 +1,35 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.paparazzi)
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
 }
+
+val releaseSigningProps = Properties().apply {
+    val explicitPath = (findProperty("signingProps") as String?)
+        ?: System.getenv("LUMENLUT_SIGNING_PROPS")
+        ?: "E:/song lutstudio/signing/signing.properties"
+    val file = File(explicitPath)
+    if (file.isFile) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun signingProp(propKey: String, envKey: String): String? =
+    System.getenv(envKey)?.takeIf { it.isNotBlank() }
+        ?: releaseSigningProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFilePath = signingProp("storeFile", "LUMENLUT_KEYSTORE_PATH")
+val releaseStorePassword = signingProp("storePassword", "LUMENLUT_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingProp("keyAlias", "LUMENLUT_KEY_ALIAS")
+val releaseKeyPassword = signingProp("keyPassword", "LUMENLUT_KEY_PASSWORD")
+val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank() &&
+    File(releaseStoreFilePath).isFile &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
+
 android {
     namespace = "studio.sonylut.android"
     compileSdk = 34
@@ -14,13 +41,26 @@ android {
         }
     }
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = File(releaseStoreFilePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
     defaultConfig {
         applicationId = "studio.sonylut.android"
         minSdk = 29
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         targetSdk = 34
-        versionCode = 27
-        versionName = "0.8.2"
+        versionCode = 30
+        versionName = "0.9.2"
         val requestedAbis = (findProperty("abiFilter") as String?)
             ?.split(',')
             ?.map { it.trim() }
@@ -28,6 +68,15 @@ android {
             .orEmpty()
         ndk {
             abiFilters += if (requestedAbis.isNotEmpty()) requestedAbis else listOf("arm64-v8a", "x86_64")
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            isShrinkResources = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
     buildFeatures { compose = true }

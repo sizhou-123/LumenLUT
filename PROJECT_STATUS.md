@@ -1,4 +1,42 @@
-# Sony LUT Studio 项目状态
+# 光匣 · LumenLUT 项目状态
+
+## 光匣 · LumenLUT v0.9.2（正式 Release 签名 + 视频核心调色/起止裁剪 + 照片 M3 工作流 · `versionCode 30`）· 2026-12-21
+
+- **正式 Release 签名与双轨构建**：
+  - 升级版本号至 **`0.9.2` / `versionCode = 30`**（包名保持 `studio.sonylut.android`）；
+  - 接入仓库外独立正式 Release Keystore（`E:\song lutstudio\signing\lumenlut-release.jks`，证书 SHA-256 `e86039e73762367eb3ba83eaff2308225d2f470e74a44ea4a43d2c0f38308b32`），`apksigner` v3 签名校验通过，`.gitignore` 增加 `*.jks / *.keystore / *.p12 / signing.properties` 隔离；
+  - 产出双轨正式签名包：内部完整包 `dist/android-0.9.2-lumenlut/LumenLUT-0.9.2-release.apk`（`30.74 MiB`，含 11 份本地 LUT）与公开纯净开源包 `dist/android-0.9.2-lumenlut/LumenLUT-0.9.2-opensource-release.apk`（`23.57 MiB`，`0` 份 `.cube`），均含 `arm64-v8a` + `x86_64` 双 ABI；
+  - 新增结构化真机验收表 [`docs/HARDWARE_VERIFICATION_MATRIX.md`](docs/HARDWARE_VERIFICATION_MATRIX.md)。
+- **视频核心调色 + 起止裁剪 + 导出可靠性**（`VideoGrading.kt`、`GpuShaders.VIDEO_COLOR_GLSL`、`VideoGl.kt`、`VideoPreview.kt`、`VideoExport.kt`、`VideoEditor.kt`）：
+  - 抽离视频独立精简单 Pass OES 着色器（不引入照片端蒙版/引导图/瓦片），支持 **多品牌 Log 输入空间**（sRGB + 7 种品牌 Log）与 **一级校色**（LUT 强度、曝光、对比度、高光、阴影、饱和度、自然饱和度、色温、色调），沿用「单滑块 + 横向参数栏 + 逐项眼睛隐藏」，预览、播放与 MP4 导出逐帧一致（隐藏项导出不生效）；
+  - 新增 **视频起止时间裁剪**（`VideoTrimRange` + 双滑块裁剪条，预览在裁剪区间内自动循环，导出按区间裁剪并重基准单调 PTS）；
+  - 补强导出可靠性：进度条/取消/失败重试，**非 AAC 音轨自动转码为 AAC 保留声音**（禁止静默丢音轨）；
+  - 补齐纯 Kotlin CPU 参考实现 `VideoColorReference`，覆盖全部 9 种色彩空间往返、单调性与眼睛隐藏单测。
+- **M3 照片端三项工作流（按已确认排序）**：
+  1. **批量套用与批量导出**（`BatchPhotoExport.kt`）：「导出」页新增批量队列弹窗，支持全选可用/清空、按当前生效参数（隐藏项不生效）串行导出至 `Pictures/LumenLUT`（逐张释放临时文件防 OOM）、实时进度、取消与失败清单；
+  2. **可开关 RGB 直方图 / 亮度波形**（`ImageScope.kt`）：预览工具条新增 `直方图 → RGB → 波形 → 关` 开关（默认关闭，后台降采样计算不卡拖动，含高光/暗部裁切提示）；
+  3. **LUT 批量/ZIP 导入与预设 JSON 备份**（`PresetBackup.kt`、`CreativeTools.kt`）：支持多文件 `.cube` 及 `.zip`（含路径穿越防护）批量导入；支持版本化 `schemaVersion = 1` 个人预设 JSON 导出/导入备份（完整保留 `hiddenParams`、按 `lutId`/`lutName` 自动回退匹配、忽略未知未来字段）。
+- **全量验证**：
+  - Native CTest **7/7** 通过（`25.48s`）；
+  - Android JVM 单元测试 + Paparazzi 截图验证 **145/145**（0 失败 / 0 错误 / 0 跳过），已目视核查 4 张新增渲染图（`videoGradingPanelWithTrimAndHidden`、`photoEditorWithHistogramScope`、`photoEditorWithWaveformScope`、`exportTabWithBatchCard`）；
+  - `aapt2` 与 `apksigner verify` v3 正式签名校验通过；
+  - **UNVERIFIED_ON_HARDWARE**：本机无真机连接，实机验收项见 `docs/HARDWARE_VERIFICATION_MATRIX.md`。
+
+## 光匣 · LumenLUT 更名与全品牌相机/手机适配（Android 0.9.0 / versionCode 28）· 2026-12-20
+
+- **品牌更名与覆盖升级**：软件显示名称更名为 **光匣 · LumenLUT**（中文桌面图标「光匣」、英文「LumenLUT」），**保留原包名 `studio.sonylut.android`** 以便老用户覆盖升级并完整保留已导入 LUT、照片库和个人预设；导出相册目录与文件名前缀改为 `Pictures/LumenLUT` 与 `LumenLUT_*`。
+- **全品牌相机与手机 RAW 兼容**：前端统一收口到 `PhotoFormats.kt`（支持 `ARW/SRF/SR2/CR2/CR3/CRW/NEF/NRW/RAF/RW2/RAW/ORF/DNG/PEF/3FR/FFF/SRW/X3F/IIQ/RWL/ERF/DCR/KDC/MRW/MOS`），`ImportLibrary.validId` 放宽支持带数字扩展名（如 `.cr2/.cr3/.rw2/.3fr/.x3f`）；`raw_decoder.cpp` 新增 `make` 字段写入真实相机/手机品牌 EXIF，缺失 `cam_xyz` 时安全回退相机白平衡并将 `linearScale` 限幅至 `[1, 16]`；`MainActivity.kt` 全部 12 处 `arw` 判断改为 `PhotoFormats.isRawFile(...)` 并对 `ExifInterface` 加异常保护。
+- **手机常见格式与广色域支持**：支持导入 **HEIC / HEIF / HIF / PNG / WebP**（通过 `PhotoTranscoder.kt` 基于 `ImageDecoder` 转标准 sRGB JPEG 并保留关键 EXIF 与归一化方向）；支持无扩展名 URI 文件头魔数嗅探；C++ `image_pipeline.cpp` 移除 `"Only sRGB JPEG profiles are supported"` 硬报错，内置 **Display P3 / Adobe RGB (1998)** ICC 自动转 sRGB（预览、导出、局部瓦片三路一致）。
+- **多品牌 Log 输入色彩空间（C++ 与 GLSL 同步）**：在保留原有 `0=sRGB`、`1=Sony S-Log3 / S-Gamut3.Cine`、`2=Rec.709 / Gamma 2.4` 逐比特不变的前提下，新增 `3=Canon Log 2`、`4=Canon Log 3`、`5=Nikon N-Log`、`6=Fujifilm F-Log`、`7=Fujifilm F-Log2`、`8=Panasonic V-Log`、`9=Apple Log`（公式与 D65 矩阵经项目 `.venv` `colour 0.4.6` 核对）；修复 `color_core.cpp` 的 `renderV2` 与 `GpuShaders.kt` 的 `evalV2ColorAt` 中硬编码 S-Log3 的缺陷；调色台输入空间条升级为横向可滚动单排胶囊芯片。
+- **系统相册分享/打开集成**：`AndroidManifest.xml` 增加 `singleTop` 与 `ACTION_SEND` / `ACTION_VIEW` intent-filter；`MainActivity.kt` 支持从其他相册或文件管理器分享/打开照片后直接导入并进入调色台（跳过开屏）。
+- **去 Sony 化界面文案**：更新首页标题（`光匣 · LumenLUT`）与副标（`RAW / HEIC / JPEG / PNG`）、开屏动画（`RAW · LOG` / `LumenLUT` / `光匣 · RAW / PHOTO / 3D LUT`）、编辑器默认标题、空状态提示与导出目录说明。
+- **全量验证**：
+  - Native CTest **7/7** 通过（含新增 7 种品牌 Log 空间往返/色域压缩/渲染与 Display P3 / Adobe RGB ICC JPEG 端到端测试）；
+  - `v1` 4680 组参考色块最大绝对误差 `8.79676755e-10`（`< 1e-4`，零回归）；
+  - Android 全量构建与测试（`build_android_fast.ps1 -Mode full`）：JVM 单元测试 + `:app:verifyPaparazziDebug` 共 **108/108**（0 失败 / 0 错误 / 0 跳过，63.892s）；已目视检查 8 张关键快照（`importHome`、`fullAtelierWithLutFilmstrip`、`splashAct3WordmarkReady`、`xiaomiSourceAndExportReceipt`、`smallScreenWithLargeText`、`landscapeWithPreview`、`selectedRaw`、`emptyEditor`）；
+  - `apksigner` v2 签名校验通过（1 个签名者），`arm64-v8a` 与 `x86_64` 的 `libsony_lut.so` 均导出全部 **16** 个 JNI 符号。
+- **交付**：`dist/android-0.9.0-lumenlut/LumenLUT-0.9.0-debug.apk`（**35.47 MiB**，`37,192,746` 字节，SHA256 `0639ff8f6e96da3090fdfd273d5a1feefa9041d7270c86914d063800cbf3eca1`）及 `LumenLUT-0.9.0-androidTest.apk`（**2.67 MiB**，`2,802,286` 字节，SHA256 `21cdbca2dae75373b8cff9d1adccb2e51a41eff04ec36598336b35cac12f8d49`），同目录含 `vectors-report.json`、`build.log` 与预览图。
+- **UNVERIFIED_ON_HARDWARE**：本机无真机连接，各品牌手机实机分享/打开、HEIC 转码耗时、多品牌真实 RAW 样片解码与 GPU 实时帧率仍待真机实测验收。
 
 ## Android 0.8.2 本地调色优化 · 2026-12-14
 
